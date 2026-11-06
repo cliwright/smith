@@ -58,8 +58,21 @@ depends_on:
     before: [test]           # … before this project's test
 ```
 
+A second explicit form names a **repo attachment** (a `repo_targets`
+alias from `.smith/repo.yml`) instead of a project — the dependency runs
+at the repo root:
+
+```yaml
+depends_on:
+  - repo: schemas
+    targets: [sync]          # run "smith repo schemas sync" …
+    before: [build]          # … before this project's build
+```
+
 Both lists default to `[build]`. Dependency names must match discovered
-projects; self-dependencies and dangling names fail discovery.
+projects (or declared `repo_targets` aliases for the repo form);
+self-dependencies and dangling names fail discovery. Attachments are
+dependency leaves: they never declare `depends_on` of their own.
 
 ## Parameters
 

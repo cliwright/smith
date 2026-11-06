@@ -251,6 +251,12 @@ func renderManifest(spec manifestSpec) string {
 	if len(spec.deps) > 0 {
 		b.WriteString("depends_on:\n")
 		for _, d := range spec.deps {
+			if d.Repo != "" {
+				fmt.Fprintf(&b, "  - repo: %s\n", d.Repo)
+				fmt.Fprintf(&b, "    targets: [%s]\n", strings.Join(d.Targets, ", "))
+				fmt.Fprintf(&b, "    before: [%s]\n", strings.Join(d.Before, ", "))
+				continue
+			}
 			if len(d.Targets) == 1 && d.Targets[0] == "build" && len(d.Before) == 1 && d.Before[0] == "build" {
 				fmt.Fprintf(&b, "  - %s\n", d.Project)
 				continue
@@ -672,6 +678,60 @@ func TestRepoUnknownAliasListsKnown(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `unknown repo target "nosuch"`) ||
 		!strings.Contains(err.Error(), "python") {
 		t.Fatalf("error = %v, want unknown-alias error listing aliases", err)
+	}
+}
+
+var schemasTarget = map[string]config.RepoTarget{
+	"schemas": {Type: "repo/std/utils@1"},
+}
+
+// TestProjectDependsOnRepoAttachment: a manifest depends_on entry with a
+// repo key pulls the attachment target into the closure before the
+// dependent's target, on both single-project and bare repo-wide runs.
+func TestProjectDependsOnRepoAttachment(t *testing.T) {
+	repo := t.TempDir()
+	writeDispatchRepo(t, repo, map[string]manifestSpec{
+		"libs/alpha": {name: "alpha", typ: "mock/std/lib@1",
+			deps: []manifest.Dependency{{Repo: "schemas", Targets: []string{"sync"}, Before: []string{"build"}}}},
+	}, map[string]typeSpec{
+		"mock/std/lib@1":   {targets: map[string][]string{"build": {"echo alpha-build"}}},
+		"repo/std/utils@1": {targets: map[string][]string{"sync": {"echo schemas-sync"}}},
+	}, schemasTarget)
+	t.Chdir(repo)
+
+	f := &fakeExec{}
+	useFakeExec(t, f)
+	out, err := run(t, "alpha", "build")
+	if err != nil {
+		t.Fatalf("alpha build: %v\noutput:\n%s", err, out)
+	}
+	if !slices.Equal(f.runs, []string{"echo schemas-sync", "echo alpha-build"}) {
+		t.Errorf("steps = %v, want repo attachment sync before the project build", f.runs)
+	}
+
+	f.runs, f.dirs = nil, nil
+	out, err = run(t, "build")
+	if err != nil {
+		t.Fatalf("bare build: %v\noutput:\n%s", err, out)
+	}
+	if !slices.Equal(f.runs, []string{"echo schemas-sync", "echo alpha-build"}) {
+		t.Errorf("bare-run steps = %v, want the closure to include the attachment", f.runs)
+	}
+}
+
+// TestProjectDependsOnUnknownRepoAlias: a repo key naming no repo_targets
+// alias is a load-time error from discovery, for every command.
+func TestProjectDependsOnUnknownRepoAlias(t *testing.T) {
+	repo := t.TempDir()
+	writeDispatchRepo(t, repo, map[string]manifestSpec{
+		"libs/alpha": {name: "alpha", typ: "mock/std/lib@1",
+			deps: []manifest.Dependency{{Repo: "nosuch", Targets: []string{"sync"}, Before: []string{"build"}}}},
+	}, nil)
+	t.Chdir(repo)
+
+	_, err := run(t, "alpha", "build")
+	if err == nil || !strings.Contains(err.Error(), `repo dependency "nosuch" does not match any repo_targets alias`) {
+		t.Fatalf("error = %v, want unknown-alias load error", err)
 	}
 }
 

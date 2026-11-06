@@ -24,6 +24,12 @@ func impactClosure(projects []discovery.Project, seed discovery.Project) ([]disc
 		byName[p.Manifest.Name] = p
 		seen := map[string]bool{}
 		for _, dep := range p.Manifest.DependsOn {
+			// Repo attachments are not projects: they are never impact
+			// seeds or members (runImpact picks them up through the
+			// ordinary targetrun closure instead).
+			if dep.Repo != "" {
+				continue
+			}
 			if !seen[dep.Project] {
 				seen[dep.Project] = true
 				dependents[dep.Project] = append(dependents[dep.Project], p.Manifest.Name)
@@ -140,7 +146,7 @@ func (rc *repoContext) runImpact(cmd *cobra.Command, seed discovery.Project, tar
 	if len(roots) == 0 {
 		return fmt.Errorf("no project downstream of %q declares target %q", seed.Manifest.Name, target)
 	}
-	plan, err := targetrun.Build(rc.projects, rc.typeFor, roots, rc.repoRoot, rc.cliArgs)
+	plan, err := targetrun.Build(rc.allProjects(), rc.typeFor, roots, rc.repoRoot, rc.cliArgs)
 	if err != nil {
 		return err
 	}

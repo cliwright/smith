@@ -1,0 +1,7 @@
+version: 1
+name: validation
+type: python/astral/lib@1
+depends_on:
+  - repo: schemas
+    targets: [sync]
+    before: [build]

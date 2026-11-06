@@ -39,7 +39,7 @@
       ]
     },
     "depends_on": {
-      "description": "Dependencies on other projects by name. Sugar form: a bare string means dep's 'build' before this project's 'build'. Explicit form: run 'targets' on the dependency before 'before' targets on this project. Both default to [build]. Referenced names and duplicate deps are validated by smith.",
+      "description": "Dependencies on other projects by name, or on repo attachments by alias. Sugar form: a bare string means dep's 'build' before this project's 'build'. Explicit form: run 'targets' on the dependency before 'before' targets on this project, naming either a project or a repo attachment (repo key, a repo_targets alias). Both default to [build]. Referenced names, aliases, and duplicate deps are validated by smith.",
       "type": "array",
       "items": {
         "oneOf": [
@@ -49,12 +49,36 @@
             "pattern": "^[a-z][a-z0-9-]*$"
           },
           {
-            "description": "Explicit form.",
+            "description": "Explicit form, project dependency.",
             "type": "object",
             "additionalProperties": false,
             "required": ["project"],
             "properties": {
               "project": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "targets": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+                "uniqueItems": true
+              },
+              "before": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+                "uniqueItems": true
+              }
+            }
+          },
+          {
+            "description": "Explicit form, repo attachment dependency (alias from repo.yml repo_targets).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo"],
+            "properties": {
+              "repo": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]*$"
               },

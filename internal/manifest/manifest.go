@@ -3,8 +3,9 @@
 // Like package config it preserves comments across Load/Save via the
 // yaml.Node tree. depends_on accepts two forms in one list: a bare project
 // name (sugar: dep's "build" before this project's "build") or a mapping
-// with project, targets and before keys (both default to [build]). type
-// accepts one ref as a bare string (sugar) or several as a list.
+// naming either a project or a repo attachment alias (repo key), with
+// targets and before keys (both default to [build]). type accepts one ref
+// as a bare string (sugar) or several as a list.
 package manifest
 
 import (
@@ -50,15 +51,29 @@ type Manifest struct {
 
 // Dependency is one entry of depends_on. The sugar string form and the
 // explicit mapping form both decode into this single type; Targets and
-// Before always hold at least one entry (defaulting to [build]).
+// Before always hold at least one entry (defaulting to [build]). The
+// explicit form names either a project or a repo attachment (the repo key
+// carries a repo_targets alias) — exactly one of Project/Repo is set.
 type Dependency struct {
-	Project string   `json:"project" yaml:"project"`
+	Project string   `json:"project,omitempty" yaml:"project,omitempty"`
+	Repo    string   `json:"repo,omitempty" yaml:"repo,omitempty"`
 	Targets []string `json:"targets,omitempty" yaml:"targets,omitempty"`
 	Before  []string `json:"before,omitempty" yaml:"before,omitempty"`
 }
 
+// Name is the dependency's address in the execution graph: the project name,
+// or the repo_targets alias for a repo attachment (attachment synthetic
+// manifests carry their alias as their name).
+func (d Dependency) Name() string {
+	if d.Repo != "" {
+		return d.Repo
+	}
+	return d.Project
+}
+
 // UnmarshalYAML accepts either the sugar scalar form ("- auth") or the
-// explicit mapping form ("- project: auth\n  targets: [test]").
+// explicit mapping form ("- project: auth\n  targets: [test]" or
+// "- repo: schemas\n  targets: [sync]").
 func (d *Dependency) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind == yaml.ScalarNode {
 		if value.Tag != "!!str" {
@@ -71,13 +86,21 @@ func (d *Dependency) UnmarshalYAML(value *yaml.Node) error {
 	}
 	var raw struct {
 		Project string   `yaml:"project"`
+		Repo    string   `yaml:"repo"`
 		Targets []string `yaml:"targets,omitempty"`
 		Before  []string `yaml:"before,omitempty"`
 	}
 	if err := value.Decode(&raw); err != nil {
 		return fmt.Errorf("dependency on %q: %w", raw.Project, err)
 	}
+	if raw.Project != "" && raw.Repo != "" {
+		return fmt.Errorf("dependency must name either project or repo, not both (got project %q and repo %q)", raw.Project, raw.Repo)
+	}
+	if raw.Project == "" && raw.Repo == "" {
+		return fmt.Errorf("dependency must name a project or a repo attachment")
+	}
 	d.Project = raw.Project
+	d.Repo = raw.Repo
 	d.Targets = raw.Targets
 	if len(d.Targets) == 0 {
 		d.Targets = []string{defaultTarget}
@@ -90,10 +113,22 @@ func (d *Dependency) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // MarshalYAML emits the sugar scalar form when the dependency carries the
-// defaults, and the explicit mapping form otherwise.
+// defaults, and the explicit mapping form otherwise. Repo dependencies are
+// never sugar: they always marshal as the explicit repo mapping.
 func (d Dependency) MarshalYAML() (any, error) {
-	if d.isSugar() {
+	if d.Repo == "" && d.isSugar() {
 		return d.Project, nil
+	}
+	if d.Repo != "" {
+		return struct {
+			Repo    string   `yaml:"repo"`
+			Targets []string `yaml:"targets,omitempty"`
+			Before  []string `yaml:"before,omitempty"`
+		}{
+			Repo:    d.Repo,
+			Targets: d.Targets,
+			Before:  d.Before,
+		}, nil
 	}
 	return struct {
 		Project string   `yaml:"project"`

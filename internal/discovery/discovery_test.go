@@ -323,3 +323,59 @@ func TestFindProjects(t *testing.T) {
 		})
 	}
 }
+
+// writeManifestWithRepoDep writes a minimal valid smith.yml depending on a
+// repo attachment (explicit repo form).
+func writeManifestWithRepoDep(t *testing.T, dir, name, typ, alias string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := fmt.Sprintf("version: 1\nname: %s\ntype: %s\ndepends_on:\n  - repo: %s\n    targets: [sync]\n    before: [build]\n", name, typ, alias)
+	if err := os.WriteFile(filepath.Join(dir, "smith.yml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFindProjectsRepoDependencies: a depends_on entry with a repo key names
+// a repo_targets alias (an attachment, not a discovered project). The alias
+// must exist in repo.yml; repo deps are leaves and never cycle participants.
+func TestFindProjectsRepoDependencies(t *testing.T) {
+	repo := t.TempDir()
+	smithDir := filepath.Join(repo, ".smith")
+	if err := os.MkdirAll(smithDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "version: 1\nname: mock\n" +
+		"registries:\n" +
+		"  - name: r\n" +
+		"    types: {git: https://example.com/types}\n" +
+		"    templates: {git: https://example.com/templates}\n" +
+		"workspace:\n  project_roots:\n    - libs\n" +
+		"repo_targets:\n  schemas:\n    type: repo/std/utils@1\n"
+	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(filepath.Join(smithDir, "repo.yml"))
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+
+	// A valid repo dependency passes discovery untouched.
+	writeManifestWithRepoDep(t, filepath.Join(repo, "libs", "spam"), "spam", "python/astral/lib@1", "schemas")
+	projects, err := FindProjects(repo, cfg)
+	if err != nil {
+		t.Fatalf("FindProjects: %v", err)
+	}
+	if got := projectDirs(projects); !slices.Equal(got, []string{"libs/spam"}) {
+		t.Errorf("project dirs = %v, want [libs/spam]", got)
+	}
+
+	// An unknown alias is a hard error naming the alias and repo.yml.
+	writeManifestWithRepoDep(t, filepath.Join(repo, "libs", "ham"), "ham", "python/astral/lib@1", "nope")
+	_, err = FindProjects(repo, cfg)
+	want := `libs/ham/smith.yml: repo dependency "nope" does not match any repo_targets alias in .smith/repo.yml`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}

@@ -130,18 +130,21 @@ func FindProjects(repoRoot string, cfg *config.RepoConfig) ([]Project, error) {
 	}
 
 	sort.Slice(projects, func(i, j int) bool { return projects[i].Dir < projects[j].Dir })
-	if err := validateDependencies(projects); err != nil {
+	if err := validateDependencies(projects, cfg); err != nil {
 		return nil, err
 	}
 	return projects, nil
 }
 
-// validateDependencies checks every project's depends_on entries against the
-// discovered projects: no dangling references, no self-dependencies, and no
-// dependency cycles — the repo's graph is acyclic by load, so every command
-// (and the impact query's reverse traversal) can rely on it. projects must
-// be sorted so the first error reported is deterministic.
-func validateDependencies(projects []Project) error {
+// validateDependencies checks every project's depends_on entries: project
+// references must match a discovered project, repo references must match a
+// repo_targets alias, no self-dependencies, and no dependency cycles — the
+// repo's graph is acyclic by load, so every command (and the impact query's
+// reverse traversal) can rely on it. Repo attachments are dependency LEAVES
+// (their synthetic manifests declare no depends_on), so they resolve but
+// never participate in the cycle graph. projects must be sorted so the
+// first error reported is deterministic.
+func validateDependencies(projects []Project, cfg *config.RepoConfig) error {
 	names := make(map[string]bool, len(projects))
 	for _, p := range projects {
 		names[p.Manifest.Name] = true
@@ -157,6 +160,12 @@ func validateDependencies(projects []Project) error {
 		var list []string
 		seen := map[string]bool{}
 		for _, dep := range p.Manifest.DependsOn {
+			if dep.Repo != "" {
+				if _, ok := cfg.RepoTargets[dep.Repo]; !ok {
+					return fmt.Errorf("%s: repo dependency %q does not match any repo_targets alias in .smith/repo.yml", manifestPath, dep.Repo)
+				}
+				continue
+			}
 			if dep.Project == p.Manifest.Name {
 				return fmt.Errorf("%s: project %q must not depend on itself", manifestPath, p.Manifest.Name)
 			}

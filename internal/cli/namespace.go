@@ -283,6 +283,21 @@ func (rc *repoContext) attachments() []discovery.Project {
 	return rc.attachmentsList
 }
 
+// allProjects returns the discovered projects plus the attachment synthetic
+// manifests. Root selection always uses the discovered projects, so
+// attachments never run on bare or namespace-wide invocations; they sit in
+// the Build project set so a manifest depends_on entry with a repo key
+// (the repo_targets alias, which the synthetic manifest carries as its
+// name) resolves through the ordinary closure.
+func (rc *repoContext) allProjects() []discovery.Project {
+	if len(rc.attachmentsList) == 0 {
+		return rc.projects
+	}
+	all := make([]discovery.Project, 0, len(rc.projects)+len(rc.attachmentsList))
+	all = append(all, rc.projects...)
+	return append(all, rc.attachmentsList...)
+}
+
 // validateAttachmentAliases enforces the one-address-space rule of crispy
 // attachment addressing: a repo_targets alias may not collide with a
 // discovered project name. A collision must never resolve by precedence —
@@ -694,7 +709,7 @@ func (rc *repoContext) runSingle(cmd *cobra.Command, p discovery.Project, target
 			p.Manifest.Name, rt.TypeLabel(), target, strings.Join(sortedKeys(rt.ByTarget), ", "))
 	}
 	warnParallel(cmd)
-	plan, err := targetrun.Build(rc.projects, rc.typeFor, []targetrun.Node{{Project: p.Manifest.Name, Target: target}}, rc.repoRoot, rc.cliArgs)
+	plan, err := targetrun.Build(rc.allProjects(), rc.typeFor, []targetrun.Node{{Project: p.Manifest.Name, Target: target}}, rc.repoRoot, rc.cliArgs)
 	if err != nil {
 		return err
 	}
@@ -731,7 +746,7 @@ func (rc *repoContext) runTarget(cmd *cobra.Command, target string, projects []d
 		return fmt.Errorf("no project in %s has a %q target%s", scope, target, hint)
 	}
 
-	plan, err := targetrun.Build(rc.projects, rc.typeFor, roots, rc.repoRoot, rc.cliArgs)
+	plan, err := targetrun.Build(rc.allProjects(), rc.typeFor, roots, rc.repoRoot, rc.cliArgs)
 	if err != nil {
 		return err
 	}

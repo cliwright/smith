@@ -257,7 +257,10 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 	// prereqs computes the edges feeding node n: in-project depends_on walked
 	// on the OWNING type of n.Target only (cross-type wiring is rejected at
 	// composition), plus manifest depends_on entries whose "before" list
-	// contains n.Target.
+	// contains n.Target. A manifest entry may name a project or a repo
+	// attachment (its repo_targets alias — the attachment's synthetic
+	// manifest carries the alias as its name, so both resolve through the
+	// same project map).
 	prereqs := func(n Node) ([]Node, error) {
 		rt, err := resolve(n.Project)
 		if err != nil {
@@ -277,7 +280,7 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 		}
 		p := byName[n.Project]
 		for _, d := range p.Manifest.DependsOn {
-			drt, err := resolve(d.Project)
+			drt, err := resolve(d.Name())
 			if err != nil {
 				return nil, err
 			}
@@ -287,9 +290,9 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 			for _, depTarget := range d.Targets {
 				if _, ok := drt.ByTarget[depTarget]; !ok {
 					return nil, fmt.Errorf("manifest of project %q depends on %q with target %q, but %q (%s) declares no such target",
-						n.Project, d.Project, depTarget, d.Project, drt.TypeLabel())
+						n.Project, d.Name(), depTarget, d.Name(), drt.TypeLabel())
 				}
-				pre = append(pre, Node{d.Project, depTarget})
+				pre = append(pre, Node{d.Name(), depTarget})
 			}
 		}
 		sort.Slice(pre, func(i, j int) bool { return pre[i].less(pre[j]) })

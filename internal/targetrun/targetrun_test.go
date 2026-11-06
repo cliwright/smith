@@ -222,6 +222,37 @@ func TestBuildCrossNamespaceClosure(t *testing.T) {
 	}
 }
 
+// TestBuildRepoAttachmentDependency: a manifest depends_on entry with a repo
+// key names a repo attachment by alias; the attachment's synthetic manifest
+// (name = alias, dir = repo root) sits in the project set, so the edge
+// resolves through the ordinary closure and runs before the dependent.
+func TestBuildRepoAttachmentDependency(t *testing.T) {
+	projects := []discovery.Project{
+		mkProject("libs/alpha", "alpha", "mock/std/lib@1",
+			manifest.Dependency{Repo: "schemas", Targets: []string{"sync"}, Before: []string{"build"}}),
+		mkProject(".", "schemas", "mock/std/lib@1"),
+	}
+	types := map[string]*projecttype.ProjectType{
+		"alpha":   mkType(map[string][]string{"build": {"echo alpha-build"}}, nil, ""),
+		"schemas": mkType(map[string][]string{"sync": {"echo schemas-sync"}}, nil, ""),
+	}
+	typeFor := func(p discovery.Project) (*Resolved, error) {
+		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
+	}
+
+	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	var names []string
+	for _, n := range plan.Order() {
+		names = append(names, n.String())
+	}
+	if !slices.Equal(names, []string{"schemas:sync", "alpha:build"}) {
+		t.Errorf("closure = %v, want repo attachment prerequisite first", names)
+	}
+}
+
 func TestBuildCycleError(t *testing.T) {
 	projects := []discovery.Project{mkProject("libs/alpha", "alpha", "mock/std/lib@1")}
 	types := map[string]*projecttype.ProjectType{

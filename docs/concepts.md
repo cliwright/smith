@@ -67,7 +67,12 @@ Two mechanisms feed one graph:
   runs after our `build`".
 - **Manifest `depends_on`** wires projects: `- auth` means auth's `build`
   runs before this project's `build`; the explicit form
-  `{project, targets, before}` names any target pair.
+  `{project, targets, before}` names any target pair. A second explicit
+  form wires in a [repo attachment](running-targets.md):
+  `{repo: schemas, targets: [sync], before: [build]}` runs the
+  `repo_targets` alias's `sync` target (at the repo root) before this
+  project's `build` — the way "generated inputs exist before I build" is
+  declared (e.g. syncing schema files into a lib).
 
 When you run `smith shop-api build`, Smith builds the transitive closure —
 all dependencies of `build`, in topological order, each node once. Cycles

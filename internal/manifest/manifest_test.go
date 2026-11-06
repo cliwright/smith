@@ -75,6 +75,25 @@ func TestLoad(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "repo attachment dependency",
+			path: "testdata/smith-repo-dep.yml",
+			check: func(t *testing.T, m *Manifest) {
+				t.Helper()
+				if len(m.DependsOn) != 1 {
+					t.Fatalf("len(DependsOn) = %d, want 1", len(m.DependsOn))
+				}
+				dep := m.DependsOn[0]
+				if dep.Project != "" || dep.Repo != "schemas" ||
+					!slices.Equal(dep.Targets, []string{"sync"}) ||
+					!slices.Equal(dep.Before, []string{"build"}) {
+					t.Errorf("repo dep = %+v, want {repo:schemas [sync] [build]}", dep)
+				}
+				if got := dep.Name(); got != "schemas" {
+					t.Errorf("dep.Name() = %q, want %q", got, "schemas")
+				}
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,6 +103,33 @@ func TestLoad(t *testing.T) {
 			}
 			tt.check(t, m)
 		})
+	}
+}
+
+// TestRepoDependencyRoundTrip: a repo attachment dependency loads and
+// marshals back in the explicit repo mapping form (never sugar).
+func TestRepoDependencyRoundTrip(t *testing.T) {
+	m, err := Load("testdata/smith-repo-dep.yml")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	data, err := Marshal(m)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if !strings.Contains(string(data), "- repo: schemas") {
+		t.Errorf("marshaled =\n%s\nwant the explicit repo mapping form", data)
+	}
+	if strings.Contains(string(data), "project:") {
+		t.Errorf("marshaled =\n%s\nwant no project key on a repo dependency", data)
+	}
+	var back Manifest
+	if err := yaml.Unmarshal(data, &back); err != nil {
+		t.Fatalf("re-parse: %v", err)
+	}
+	if len(back.DependsOn) != 1 || back.DependsOn[0].Repo != "schemas" ||
+		!slices.Equal(back.DependsOn[0].Targets, []string{"sync"}) {
+		t.Errorf("round trip = %+v, want the repo dependency preserved", back.DependsOn)
 	}
 }
 
@@ -103,6 +149,11 @@ func TestLoadRejectsInvalidDocs(t *testing.T) {
 			name: "explicit dep with unknown key",
 			yaml: valid + "depends_on:\n  - project: auth\n    targets: [build]\n    bogus: x\n",
 			want: "bogus",
+		},
+		{
+			name: "dep naming both project and repo",
+			yaml: valid + "depends_on:\n  - project: auth\n    repo: schemas\n",
+			want: "depends_on",
 		},
 		{
 			name: "bad project name in sugar form",
