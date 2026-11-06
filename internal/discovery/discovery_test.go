@@ -176,6 +176,7 @@ func TestFindProjects(t *testing.T) {
 					filepath.Join("libs", "foo", ".ruff_cache", "x"),
 					filepath.Join("libs", "foo", "dist", "x"),
 					filepath.Join("libs", "foo", "target", "x"),
+					filepath.Join("libs", "foo", "testdata", "x"),
 					filepath.Join("libs", ".git", "x"),
 				} {
 					writeManifest(t, filepath.Join(repo, skipped), "planted", "python/astral/lib@1")

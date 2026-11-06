@@ -36,6 +36,7 @@ var skipDirs = map[string]bool{
 	".ruff_cache":   true,
 	"dist":          true,
 	"target":        true,
+	"testdata":      true,
 }
 
 // Project is one discovered project: its directory relative to the repo root
