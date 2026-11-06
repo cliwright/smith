@@ -31,7 +31,12 @@ publishing an incoherent artifact.
 Writes <flat-name>.ingot (a reproducible tar archive of project-type.json
 plus the type's scripts/ and help/) and its .sha256 sidecar into the
 directory. CI (the registry repo's "task publish") invokes this for every
-type; the sidecar is what "smith sync" verifies the download against.`,
+type; the sidecar is what "smith sync" verifies the download against.
+
+--validate runs every check short of writing: schema validation, the
+registry invariants, and an in-memory pack — but leaves the directory
+untouched. Use it in CI or before publishing to confirm a type is
+smeltable.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -42,15 +47,21 @@ type; the sidecar is what "smith sync" verifies the download against.`,
 			if path == "" {
 				return fmt.Errorf("smith smelt: --path is required (the type version directory, e.g. python/astral/lib/v1)")
 			}
-			return runSmelt(cmd, path)
+			validate, err := cmd.Flags().GetBool("validate")
+			if err != nil {
+				return err
+			}
+			return runSmelt(cmd, path, validate)
 		},
 	}
 	cmd.Flags().String("path", "",
 		"type version directory to pack (registry layout: <language>/<flavor>/<kind>/v<N>)")
+	cmd.Flags().Bool("validate", false,
+		"check the type (schema, registry invariants, packability) without writing the ingot or sidecar")
 	return cmd
 }
 
-func runSmelt(cmd *cobra.Command, arg string) error {
+func runSmelt(cmd *cobra.Command, arg string, validate bool) error {
 	dir, err := filepath.Abs(arg)
 	if err != nil {
 		return fmt.Errorf("smith smelt: %w", err)
@@ -71,6 +82,12 @@ func runSmelt(cmd *cobra.Command, arg string) error {
 	names, err := ingot.List(ingotBytes)
 	if err != nil {
 		return fmt.Errorf("smith smelt: %w", err)
+	}
+
+	if validate {
+		fmt.Fprintf(stdout(cmd), "valid %s@%d (%s, %d file(s) would be packed)\n",
+			pt.Name, pt.Version, arg, len(names))
+		return nil
 	}
 
 	artifactName := ingot.FileName(pt.Name, pt.Version)

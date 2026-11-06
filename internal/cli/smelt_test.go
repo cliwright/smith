@@ -113,3 +113,37 @@ func TestSmeltRequiresPathFlag(t *testing.T) {
 		t.Fatalf("error = %v, want the --path guard", err)
 	}
 }
+
+func TestSmeltValidateWritesNothing(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, map[string]string{
+		"project-type.json": smeltTypeContent,
+		"scripts/build.sh":  "#!/bin/sh\necho build\n",
+	})
+	out, err := run(t, "smelt", "--path", dir, "--validate")
+	if err != nil {
+		t.Fatalf("smelt --validate: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "valid python/astral/lib@1") {
+		t.Errorf("output = %q, want a valid summary", out)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".ingot") || strings.HasSuffix(e.Name(), ".sha256") {
+			t.Errorf("--validate wrote %s", e.Name())
+		}
+	}
+
+	// A directory failing the registry invariant fails --validate too.
+	badName := writeRegistryTypeDir(t, root, "python/other/lib", 1, map[string]string{
+		"project-type.json": smeltTypeContent, // declares python/astral/lib
+	})
+	_, err = run(t, "smelt", "--path", badName, "--validate")
+	if err == nil || !strings.Contains(err.Error(), `path implies type "python/other/lib"`) {
+		t.Fatalf("error = %v, want name-mismatch error", err)
+	}
+}
