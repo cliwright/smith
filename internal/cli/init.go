@@ -22,12 +22,11 @@ import (
 var templates embed.FS
 
 const (
-	registryName    = "cliwright"
-	typesGitURL     = "https://github.com/cliwright/smith-project-types"
-	templatesGitURL = "https://github.com/cliwright/smith-project-templates"
-	cacheDirName    = ".smith"
-	repoYMLName     = "repo.yml"
-	lockJSONName    = "lock.json"
+	registryName = "cliwright"
+	typesGitURL  = "https://github.com/cliwright/smith-project-types"
+	cacheDirName = ".smith"
+	repoYMLName  = "repo.yml"
+	lockJSONName = "lock.json"
 )
 
 func newInitCmd() *cobra.Command {

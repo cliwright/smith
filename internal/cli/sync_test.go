@@ -90,7 +90,7 @@ func writeSyncRepo(t *testing.T, repo string, regs []regEntry, manifests map[str
 	var b strings.Builder
 	b.WriteString("version: 1\nname: mock\nregistries:\n")
 	for _, reg := range regs {
-		fmt.Fprintf(&b, "  - name: %s\n    types: {%s}\n    templates: {git: https://example.com/templates}\n", reg.name, reg.src)
+		fmt.Fprintf(&b, "  - name: %s\n    types: {%s}\n", reg.name, reg.src)
 	}
 	b.WriteString("workspace:\n  project_roots:\n    - libs\n")
 	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(b.String()), 0o644); err != nil {
@@ -369,7 +369,6 @@ func TestSyncUnionsAttachmentTypes(t *testing.T) {
 		"registries:\n" +
 		"  - name: cliwright\n" +
 		"    types: {git: https://github.com/cliwright/types}\n" +
-		"    templates: {git: https://github.com/cliwright/templates}\n" +
 		"workspace:\n  project_roots:\n    - libs\n" +
 		"repo_targets:\n" +
 		"  python:\n" +
@@ -429,7 +428,6 @@ func writeToolsRepo(t *testing.T, repo, toolsLine string) {
 		"registries:\n" +
 		"  - name: cliwright\n" +
 		"    types: {git: https://github.com/cliwright/types}\n" +
-		"    templates: {git: https://github.com/cliwright/templates}\n" +
 		"workspace:\n  project_roots:\n    - libs\n" +
 		toolsLine
 	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(repoYML), 0o644); err != nil {

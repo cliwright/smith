@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,15 +10,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cliwright/jig"
 	"github.com/cliwright/smith/internal/config"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/projecttype"
-	"github.com/cliwright/smith/internal/runner"
 )
 
-// kindRoots maps the kind segment of `smith new <language>/<kind>` to the
-// workspace root the scaffolded tree lands under. The "type" kind is special:
-// it scaffolds a registry project-type source tree, not a project.
+// kindRoots maps the kind segment of `smith new <language>/<flavor>/<kind>`
+// to the workspace root the scaffolded tree lands under. The "type" kind is
+// special: it scaffolds a registry project-type source tree, not a project.
 var kindRoots = map[string]string{
 	"lib":     "libs",
 	"tool":    "tools",
@@ -29,54 +28,45 @@ var kindRoots = map[string]string{
 	"type":    "types",
 }
 
-// newCommandRunner runs external commands for `smith new`; it is a variable
-// so tests can substitute a fake and never need cookiecutter installed.
-var newCommandRunner commandRunner = runner.Default
-
-type commandRunner interface {
-	LookPath(name string) (string, error)
-	Run(ctx context.Context, opts runner.Options, name string, args ...string) error
-}
-
 func newNewCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "new <language>/<kind>",
-		Short: "Scaffold a new project from a Cookiecutter template",
-		Long: `Scaffold a new project from a Cookiecutter template.
+		Use:   "new <language>/<flavor>/<kind>",
+		Short: "Scaffold a new project from a jig template",
+		Long: `Scaffold a new project from a jig template.
 
-Runs cookiecutter (which must be on PATH — BYOT) against the templates source
-of the first registry configured in .smith/repo.yml, with the template at
-<language>/<kind>/v<version>, and places the result under the root that kind
-maps to (lib→libs, tool→tools, service→services, image→images, infra→infra,
-type→types).
+Renders the template <language>/<flavor>/<kind> with jig, resolving it from
+the templates.path of the first registry in .smith/repo.yml that provides it
+(templates sources are local-only; registries otherwise ship templates inside
+their ingots). The result lands under the root that kind maps to (lib→libs,
+tool→tools, service→services, image→images, infra→infra, type→types).
 
 The template itself ships the project's smith.yml; smith does not generate
-one (the user maintains it; a future CI check in the templates repo enforces
-the template spec). On success the root is appended to
-workspace.project_roots if missing.
+one. Variables are prompted for interactively unless --vars-file is given;
+--var key=value overrides individual values. On success the root is appended
+to workspace.project_roots if missing.
 
 The kind "type" scaffolds a registry project-type source tree instead of a
-project (template smith/type/v<N>): the rendered
-<language>/<flavor>/<kind>/v<N>/project-type.json is validated against the
-project-type schema and the registry layout, and the smelt next step is
-printed.`,
+project: the rendered <language>/<flavor>/<kind>/v<N>/project-type.json is
+validated against the project-type schema and the registry layout, and the
+smelt next step is printed.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runNew(cmd, args[0])
 		},
 	}
-	cmd.Flags().Int("version", 0, "template version to use (mandatory positive integer, e.g. 1)")
-	_ = cmd.MarkFlagRequired("version")
+	cmd.Flags().Int("version", 0, "template version to use (default: latest)")
+	cmd.Flags().String("vars-file", "", "JSON file of template variable values (non-interactive)")
+	cmd.Flags().StringArray("var", nil, "set a template variable (key=value, repeatable)")
 	return cmd
 }
 
 func runNew(cmd *cobra.Command, arg string) error {
 	parts := strings.Split(arg, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return fmt.Errorf("want <language>/<kind> (e.g. python/lib), got %q", arg)
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return fmt.Errorf("want <language>/<flavor>/<kind> (e.g. python/std/lib), got %q", arg)
 	}
-	language, kind := parts[0], parts[1]
+	kind := parts[2]
 	root, known := kindRoots[kind]
 	if !known {
 		return fmt.Errorf("unknown kind %q (known kinds: %s)", kind, knownKinds())
@@ -85,8 +75,16 @@ func runNew(cmd *cobra.Command, arg string) error {
 	if err != nil {
 		return err
 	}
-	if version < 1 {
-		return fmt.Errorf("--version must be a positive integer, got %d", version)
+	if version < 0 {
+		return fmt.Errorf("--version must be a positive integer (0 selects the latest), got %d", version)
+	}
+	varsFile, err := cmd.Flags().GetString("vars-file")
+	if err != nil {
+		return err
+	}
+	varFlags, err := cmd.Flags().GetStringArray("var")
+	if err != nil {
+		return err
 	}
 
 	cwd, err := os.Getwd()
@@ -102,23 +100,17 @@ func runNew(cmd *cobra.Command, arg string) error {
 		return err
 	}
 
-	// Preflight everything that can fail BEFORE touching the filesystem.
-	if _, err := newCommandRunner.LookPath("cookiecutter"); err != nil {
-		return fmt.Errorf("cookiecutter is required on PATH to scaffold projects (BYOT — install it, e.g. `brew install cookiecutter` or `uv tool install cookiecutter`)")
+	templatesAbs, err := findTemplateProvider(cfg, repoRoot, arg)
+	if err != nil {
+		return err
 	}
-	templatesSrc := ""
-	for _, reg := range cfg.Registries {
-		if reg.Templates.Git != "" {
-			templatesSrc = reg.Templates.Git
-			break
-		}
-		if reg.Templates.Path != "" {
-			templatesSrc = reg.Templates.Path
-			break
-		}
+	dir, err := jig.ResolveTemplate(templatesAbs, arg, version)
+	if err != nil {
+		return fmt.Errorf("smith new: %w", err)
 	}
-	if templatesSrc == "" {
-		return fmt.Errorf("no registry with a templates source (templates.git or templates.path) configured in .smith/repo.yml")
+	manifest, err := jig.LoadManifest(filepath.Join(dir, jig.TemplateDirName, jig.ManifestFileName))
+	if err != nil {
+		return fmt.Errorf("smith new: %w", err)
 	}
 
 	rootAbs := filepath.Join(repoRoot, root)
@@ -131,14 +123,22 @@ func runNew(cmd *cobra.Command, arg string) error {
 		before = snapshotTree(rootAbs)
 	}
 
-	tplDir := fmt.Sprintf("%s/%s/v%d", language, kind, version)
-	runErr := newCommandRunner.Run(context.Background(), runner.Interactive(), "cookiecutter",
-		templatesSrc,
-		"--directory", tplDir,
-		"--output-dir", rootAbs,
-	)
-	if runErr != nil {
-		return fmt.Errorf("cookiecutter failed: %w", runErr)
+	var prompt jig.Prompter
+	if varsFile == "" {
+		prompt = jig.StdinPrompter(cmd.InOrStdin(), cmd.OutOrStdout())
+	}
+	values, err := jig.ResolveValues(manifest, varsFile, varFlags, prompt)
+	if err != nil {
+		return fmt.Errorf("smith new: %w", err)
+	}
+	res, err := jig.Render(dir, rootAbs, values, jig.Options{})
+	if err != nil {
+		return fmt.Errorf("smith new: %w", err)
+	}
+
+	out := stdout(cmd)
+	for _, name := range res.Unused {
+		fmt.Fprintf(out, "warning: variable %s is declared but never used by the template\n", name)
 	}
 
 	if kind == "type" {
@@ -147,8 +147,8 @@ func runNew(cmd *cobra.Command, arg string) error {
 		}
 	}
 
-	out := stdout(cmd)
-	fmt.Fprintf(out, "Created project from template %s under %s/\n", tplDir, root)
+	fmt.Fprintf(out, "Created project from template %s under %s/\n",
+		arg+"/"+filepath.Base(dir), root)
 
 	// Success only: make sure the new root is declared, preserving comments.
 	if !slices.Contains(cfg.Workspace.ProjectRoots, root) {
@@ -159,6 +159,30 @@ func runNew(cmd *cobra.Command, arg string) error {
 		fmt.Fprintf(out, "Added %s to workspace.project_roots\n", root)
 	}
 	return nil
+}
+
+// findTemplateProvider returns the templates directory of the first registry
+// (in priority order) that can provide the named template. A registry that
+// has no local templates source, or no such template under it, does not end
+// the search: templates are optional per registry while they migrate into
+// ingots.
+func findTemplateProvider(cfg *config.RepoConfig, repoRoot, name string) (string, error) {
+	var searched []string
+	for _, reg := range cfg.Registries {
+		if reg.Templates.Path == "" {
+			continue
+		}
+		dir := filepath.Join(repoRoot, reg.Templates.Path)
+		candidate := filepath.Join(dir, filepath.FromSlash(name))
+		searched = append(searched, candidate)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return dir, nil
+		}
+	}
+	if len(searched) == 0 {
+		return "", fmt.Errorf("no registry with a local templates source (templates.path) configured in .smith/repo.yml — templates otherwise ship inside ingots")
+	}
+	return "", fmt.Errorf("no template %q found (searched: %s)", name, strings.Join(searched, ", "))
 }
 
 func knownKinds() string {
@@ -187,7 +211,7 @@ func snapshotTree(root string) map[string]bool {
 	return files
 }
 
-// checkScaffoldedType validates the tree a `smith new smith/type` run just
+// checkScaffoldedType validates the tree a `smith new ... type` run just
 // rendered: exactly one new project-type.json, loadable (schema included) and
 // agreeing with its registry position. On success it prints the smelt next
 // step. Runs before the success output and the project_roots append, so a

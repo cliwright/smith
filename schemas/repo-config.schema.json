@@ -97,7 +97,7 @@
     "registry": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "types", "templates"],
+      "required": ["name", "types"],
       "properties": {
         "name": {
           "type": "string",
@@ -105,7 +105,10 @@
           "description": "Registry name. Must be unique across the registries list (enforced by smith, not by this schema)."
         },
         "types": { "$ref": "#/$defs/source" },
-        "templates": { "$ref": "#/$defs/source" }
+        "templates": {
+          "$ref": "#/$defs/source",
+          "description": "Optional local templates dir for `smith new` (jig templates), read in place. Allowed only on registries whose types source is a local path (enforced by smith, not by this schema); templates otherwise ship inside ingots."
+        }
       }
     },
     "source": {

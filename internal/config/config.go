@@ -58,17 +58,23 @@ type SmithEnv struct {
 }
 
 // Registry is one registry source pair, in priority order: the first
-// registry containing a type or template wins.
+// registry containing a type or template wins. Templates is optional and
+// local-only (see validateRegistries).
 type Registry struct {
 	Name      string `json:"name" yaml:"name"`
 	Types     Source `json:"types" yaml:"types"`
-	Templates Source `json:"templates" yaml:"templates"`
+	Templates Source `json:"templates,omitempty" yaml:"templates,omitempty"`
 }
 
 // Source locates a registry: a git URL, or a local path (dev only).
 type Source struct {
 	Git  string `json:"git,omitempty" yaml:"git,omitempty"`
 	Path string `json:"path,omitempty" yaml:"path,omitempty"`
+}
+
+// IsZero lets yaml.v3 omit an unset Templates source under omitempty.
+func (s Source) IsZero() bool {
+	return s.Git == "" && s.Path == ""
 }
 
 // Workspace declares where smith looks for projects.
@@ -98,8 +104,27 @@ func Load(path string) (*RepoConfig, error) {
 	if err := validateRepoTargets(&cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := validateRegistries(&cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	cfg.node = &node
 	return &cfg, nil
+}
+
+// validateRegistries enforces the registry source rules the schema cannot:
+// templates sources are local-only. Templates otherwise ship inside ingots
+// (template/ in the packed artifact); until then a path-backed (local)
+// registry may carry a templates.path for `smith new` to render from.
+func validateRegistries(cfg *RepoConfig) error {
+	for _, reg := range cfg.Registries {
+		if reg.Templates.Git != "" {
+			return fmt.Errorf("registry %q: templates.git is no longer supported — templates ship inside ingots; only path-backed registries may keep a local templates.path", reg.Name)
+		}
+		if reg.Templates.Path != "" && reg.Types.Path == "" {
+			return fmt.Errorf("registry %q: templates.path is only allowed on a registry whose types source is a local path", reg.Name)
+		}
+	}
+	return nil
 }
 
 // validateRepoTargets enforces the attachment constraint at load:

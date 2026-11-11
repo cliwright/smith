@@ -40,7 +40,7 @@ attachments — and probes each one on `PATH`:
 $ smith doctor
 uv       0.9.5   needed by: repo, payments, shop-api
 docker   28.1.1  needed by: api-image
-cookiecutter 2.6.0  needed by: repo
+rsync    3.4.1   needed by: repo
 
 missing:
 tofu     needed by: network
@@ -52,8 +52,8 @@ Each line shows the tool, the version it reported (or `version unknown`),
 and who needs it. Missing tools are listed under `missing:` and `doctor`
 exits non-zero, so you can gate CI on it.
 
-`smith new` also follows BYOT: it calls `cookiecutter`, so `cookiecutter`
-must be on `PATH`.
+`smith new` is the one exception to BYOT: it renders templates with jig
+in-process, so scaffolding needs nothing on `PATH` beyond smith itself.
 
 ## The trade-off
 

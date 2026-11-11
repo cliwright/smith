@@ -1,11 +1,11 @@
 // Package runner runs external commands as subprocesses. It exists so
-// commands that shell out — cookiecutter for `smith new`, soon target
-// execution for `smith <ns> <name> <target>` — share one small, testable
+// commands that shell out — target execution for
+// `smith <ns> <name> <target>` — share one small, testable
 // wrapper around os/exec instead of growing their own.
 //
 // Only the modes that exist today are built: run in a directory with chosen
 // env and stdio wiring, plus an Interactive preset that passes the process's
-// own terminal through (what cookiecutter needs, since templates prompt).
+// own terminal through.
 // Capture and parallel modes are deliberately left to the M4 target runner.
 package runner
 
@@ -30,7 +30,7 @@ type Options struct {
 }
 
 // Interactive returns Options that wire the process's own terminal through —
-// for commands that prompt, like cookiecutter.
+// for commands that prompt.
 func Interactive() Options {
 	return Options{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 }

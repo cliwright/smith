@@ -12,7 +12,6 @@ name: mock
 registries:
   - name: cliwright
     types: {git: https://example.test/types}
-    templates: {git: https://example.test/templates}
 workspace:
   project_roots: [libs]
 dotenv: true

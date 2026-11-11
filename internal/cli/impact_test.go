@@ -139,7 +139,7 @@ func TestImpactPrintWithoutTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	repoYML := "version: 1\nname: mock\n" +
-		"registries:\n  - name: r\n    types: {git: https://example.com/types}\n    templates: {git: https://example.com/templates}\n" +
+		"registries:\n  - name: r\n    types: {git: https://example.com/types}\n" +
 		"workspace:\n  project_roots:\n    - libs\n    - services\n"
 	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(repoYML), 0o644); err != nil {
 		t.Fatal(err)

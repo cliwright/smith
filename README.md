@@ -56,8 +56,8 @@ Monorepo tools usually demand you adopt *their* world: a build language
 ```
 
 1. `smith init` seeds `.smith/repo.yml`; you declare *project roots*.
-2. `smith new python/lib --version 1` scaffolds a project from a cookiecutter
-   template and pins its type.
+2. `smith new python/std/lib` scaffolds a project from a jig template
+   (`--version N` pins the template version; latest is the default).
 3. `smith sync` fetches pinned types (packed *ingots* with hash sidecars)
    into `.smith/types/` and records them in a checked-in lock file — a clone
    of your repo builds with zero setup.

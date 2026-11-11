@@ -205,7 +205,6 @@ func buildMockRepo(t *testing.T, roots []string, projects map[string][2]string) 
 		"registries:\n" +
 		"  - name: r\n" +
 		"    types: {git: https://example.com/types}\n" +
-		"    templates: {git: https://example.com/templates}\n" +
 		"workspace:\n  project_roots:\n" + rootLines.String()
 	smithDir := filepath.Join(repo, ".smith")
 	if err := os.MkdirAll(smithDir, 0o755); err != nil {
@@ -270,7 +269,6 @@ func writeSpamRepo(t *testing.T) string {
 		"registries:\n" +
 		"  - name: r\n" +
 		"    types: {git: https://example.com/types}\n" +
-		"    templates: {git: https://example.com/templates}\n" +
 		"workspace:\n  project_roots:\n    - libs\n"
 	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(repoYML), 0o644); err != nil {
 		t.Fatal(err)

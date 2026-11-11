@@ -1,16 +1,20 @@
 # Registries and ingots
 
-Types and templates come from registries. A registry is a named entry in
-`.smith/repo.yml` with a `types` source, a `templates` source, or both:
+Types come from registries. A registry is a named entry in
+`.smith/repo.yml` with a `types` source:
 
 ```yaml
 registries:
   - name: cliwright
     types:     { git: https://github.com/cliwright/smith-project-types }
-    templates: { git: https://github.com/cliwright/smith-project-templates }
   - name: local
     types:     { path: types }        # a registry tree inside this repo
 ```
+
+A path-backed (local) registry may additionally carry a `templates` source
+— a local jig templates directory that `smith new` renders from. Remote
+registries have no templates section: templates ship inside the ingots
+themselves.
 
 Order is priority. When Smith looks for a type, it asks each registry in
 list order and stops at the first one that has it.

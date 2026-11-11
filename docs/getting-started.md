@@ -15,14 +15,15 @@ smith init
 
 `smith init` writes `.smith/repo.yml`. It seeds four project roots —
 `libs`, `tools`, `services`, `images` — and one registry that points at the
-public type and template repos. Edit the roots later to match your layout;
+public type repo. Edit the roots later to match your layout;
 Smith only looks where you tell it to.
 
 ```sh
-smith new python/lib --version 1
+smith new python/std/lib
 ```
 
-`smith new` asks a few questions and scaffolds a project into `libs/`. The
+`smith new` asks a few questions and scaffolds a project into `libs/` (add
+`--version N` to pin a template version; the default is the latest). The
 template writes the project's `smith.yml`, which points at the project type
 `python/astral/lib@1`.
 

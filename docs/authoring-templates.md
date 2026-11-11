@@ -1,81 +1,103 @@
 # Author a project template
 
-A template is a cookiecutter directory that Smith can render into a new
-project. This page covers the parts of the contract that involve Smith;
-everything else is standard cookiecutter.
+A template is a jig directory that Smith can render into a new project.
+Templates are data: directories of `text/template` files plus a `jig.json`
+manifest. There are no hooks and no code execution — rendering walks the
+tree, renders file and directory names and text contents, and copies
+binary files verbatim.
+
+The quickest way to start one is `jig new <language>/<flavor>/<kind>`,
+which scaffolds the layout below under your templates directory.
 
 ## Where templates live
 
-In a templates repo, templates sit at `<language>/<kind>/v<N>`:
+In a templates directory, templates sit at `<language>/<flavor>/<kind>/v<N>`:
 
 ```text
-smith-project-templates/
-├── python/lib/v1/
-│   ├── cookiecutter.json
-│   ├── {{cookiecutter.pypi_package_name}}/
-│   │   ├── smith.yml
-│   │   ├── src/ …
-│   │   └── tests/ …
-│   └── hooks/post_gen_project.py     # optional
-├── docker/image/v1/
-└── smith/type/v1/
+templates/
+├── python/std/lib/v1/
+│   └── {{.PROJECT_NAME}}/
+│       ├── jig.json
+│       ├── smith.yml
+│       ├── src/ …
+│       └── tests/ …
+├── docker/compose/image/v1/
+└── smith/std/type/v1/
 ```
 
-The `v<N>` directory is the version `smith new --version N` selects.
+The `v<N>` directory is the version `smith new --version N` selects; with
+no `--version`, the latest (highest N) renders.
+
+## The manifest
+
+`jig.json` declares the variables the template prompts for:
+
+```json
+{
+  "version": 1,
+  "variables": {
+    "PROJECT_NAME": {
+      "default": "my-project",
+      "prompt": "Project name",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    }
+  }
+}
+```
+
+- `PROJECT_NAME` is reserved and mandatory: the skeleton's top-level
+  directory is named by a template expression over it, and the rendered
+  output takes its name from the rendered value.
+- `default` is required; an empty interactive answer keeps the default.
+- `prompt` is the label shown when prompting (defaults to the variable
+  name).
+- `pattern` is an optional RE2 the final value must match.
+
+Rendering is strict: referencing an undeclared variable anywhere (file
+names or contents) is a hard error, and so is a value that violates its
+pattern.
 
 ## The contract with Smith
 
 1. **Rendering must produce a directory with a `smith.yml`.** Smith checks
    nothing else; the manifest inside the template should carry a valid
-   `version`, `name` (typically `{{cookiecutter.project_slug}}`), and
-   `type` ref. Keep the name pattern `^[a-z][a-z0-9-]*$` — underscores in
-   slugs will not validate.
-2. **Type refs in the shipped `smith.yml` use `@N`** (`python/astral/lib@1`),
-   while the type's registry path is `…/v1/`. Cookiecutter's `{% raw %}`
-   escaping keeps Go template expressions (`{{.param}}`) intact through
-   rendering when you need them in generated files.
-3. **Flavor variation lives inside the template, not in the path.** A
-   `docker/image` template can ask "bake or compose?" in
-   `cookiecutter.json` and prune or rename files in a post-gen hook for
-   the choice not taken. The template path never carries the flavor.
-
-Smith runs cookiecutter for you:
-
-```text
-cookiecutter <source> --directory <language>/<kind>/v<N> --output-dir <repo root>
-```
-
-`cookiecutter` must be on `PATH` (BYOT; `smith doctor` checks it), and it
-runs interactively, so template questions are answered in your terminal.
+   `version`, `name` (typically `{{.PROJECT_NAME}}`), and `type` ref.
+   Keep the name pattern `^[a-z][a-z0-9-]*$` — underscores will not
+   validate.
+2. **Type refs in the shipped `smith.yml` use `@N`**
+   (`python/astral/lib@1`), while the type's registry path is `…/v1/`.
+3. **Flavor is part of the template's name**, not a choice inside it:
+   `docker/compose/image` and `docker/bake/image` are separate templates.
+   jig has no conditional pruning — if two flavors differ, they are two
+   templates.
 
 ## Test locally
 
-Point a registry's `templates` source at your local checkout and list it
-first:
+Render straight from the template directory:
+
+```sh
+jig render --template path/to/templates/python/std/lib --output /tmp/out
+```
+
+or through Smith by pointing a local registry at your templates directory:
 
 ```yaml
 registries:
   - name: dev
-    templates: { path: /absolute/path/to/smith-project-templates }
-  - name: cliwright
-    templates: { git: https://github.com/cliwright/smith-project-templates }
-    types:     { git: https://github.com/cliwright/smith-project-types }
+    types:     { path: types }
+    templates: { path: /absolute/path/to/templates }
 ```
 
 ```sh
-smith new python/lib --version 1
+smith new python/std/lib
 ```
 
-One caveat to know while testing: `smith new` uses the first registry that
-has a `templates` source and does not try the next one when the template
-is missing there. Keep your dev registry first until the template is
-published.
-
-`templates.path` is passed to cookiecutter as written. Absolute paths
-always work; relative paths work when you run `smith` from the repo root.
+`smith new` renders from the first registry that provides the template, so
+listing your dev registry first shadows the published one while you work.
 
 ## Publish
 
-Push the version directory to the templates repo. `smith new` reads
-templates straight from the git source, so there is no pack or smelt step
-— the directory itself is the artifact.
+Templates are moving into ingots: a type whose source directory contains a
+`template/` tree packs it into the ingot at `smith smelt` time, and the
+registry serves it with the type. Until your types ship that way, keep
+templates in a local templates directory as above.

@@ -23,7 +23,6 @@ func initRepo(t *testing.T, root string, roots ...string) *config.RepoConfig {
 		"registries:\n" +
 		"  - name: r\n" +
 		"    types: {git: https://example.com/types}\n" +
-		"    templates: {git: https://example.com/templates}\n" +
 		"workspace:\n  project_roots:\n" + rootLines.String()
 	smithDir := filepath.Join(root, ".smith")
 	if err := os.MkdirAll(smithDir, 0o755); err != nil {
@@ -350,7 +349,6 @@ func TestFindProjectsRepoDependencies(t *testing.T) {
 		"registries:\n" +
 		"  - name: r\n" +
 		"    types: {git: https://example.com/types}\n" +
-		"    templates: {git: https://example.com/templates}\n" +
 		"workspace:\n  project_roots:\n    - libs\n" +
 		"repo_targets:\n  schemas:\n    type: repo/std/utils@1\n"
 	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(content), 0o644); err != nil {

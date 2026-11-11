@@ -84,7 +84,6 @@ func writeDispatchRepo(t *testing.T, repo string, manifests map[string]manifestS
 		"registries:\n" +
 		"  - name: cliwright\n" +
 		"    types: {git: https://github.com/cliwright/types}\n" +
-		"    templates: {git: https://github.com/cliwright/templates}\n" +
 		"workspace:\n  project_roots:\n    - libs\n    - services\n"
 	if len(repoTargets) > 0 && repoTargets[0] != nil {
 		repoYML += renderRepoTargets(repoTargets[0])

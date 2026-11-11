@@ -7,11 +7,11 @@ an empty directory to a published type. The field reference is
 ## 1. Scaffold
 
 ```sh
-smith new smith/type --version 1
+smith new smith/std/type
 ```
 
 Answer the prompts for language, flavor, kind, and version. Smith renders
-the `smith/type` template into the `types/` root as a registry-layout tree
+the `smith/std/type` template into the `types/` root as a registry-layout tree
 (`types/python/acme/lib/v1/…`) and checks that the scaffolded
 `project-type.json` agrees with where it landed. `types/` is added to
 `workspace.project_roots` if needed.
@@ -60,8 +60,7 @@ registries:
   - name: dev
     types: { path: types }               # your in-repo tree, read in place
   - name: cliwright
-    types:     { git: https://github.com/cliwright/smith-project-types }
-    templates: { git: https://github.com/cliwright/smith-project-templates }
+    types: { git: https://github.com/cliwright/smith-project-types }
 ```
 
 Create a test project with a manifest that refs your type, then:

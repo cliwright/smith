@@ -39,8 +39,8 @@ func TestLoad(t *testing.T) {
 				if first.Types.Git != "https://github.com/cliwright/smith-project-types" {
 					t.Errorf("Registries[0].Types.Git = %q", first.Types.Git)
 				}
-				if first.Templates.Git != "https://github.com/cliwright/smith-project-templates" {
-					t.Errorf("Registries[0].Templates.Git = %q", first.Templates.Git)
+				if first.Templates != (Source{}) {
+					t.Errorf("Registries[0].Templates = %+v, want unset for a git-backed registry", first.Templates)
 				}
 				if !slices.Equal(cfg.Tools, []string{"git", "uv", "docker"}) {
 					t.Errorf("Tools = %v", cfg.Tools)
@@ -71,7 +71,7 @@ func TestLoadRejectsInvalidDocs(t *testing.T) {
 	}{
 		{
 			name: "unknown top-level key",
-			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\n    templates: {git: https://example.com/templates}\nworkspace:\n  project_roots: [libs]\nbogus_key: true\n",
+			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\nworkspace:\n  project_roots: [libs]\nbogus_key: true\n",
 			want: "bogus_key",
 		},
 		{
@@ -81,17 +81,17 @@ func TestLoadRejectsInvalidDocs(t *testing.T) {
 		},
 		{
 			name: "absolute project root",
-			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\n    templates: {git: https://example.com/templates}\nworkspace:\n  project_roots: [/etc]\n",
+			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\nworkspace:\n  project_roots: [/etc]\n",
 			want: "project_roots",
 		},
 		{
 			name: "repo_targets type must be repo/*",
-			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\n    templates: {git: https://example.com/templates}\nworkspace:\n  project_roots: [libs]\nrepo_targets:\n  python:\n    type: python/astral/lib@1\n",
+			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\nworkspace:\n  project_roots: [libs]\nrepo_targets:\n  python:\n    type: python/astral/lib@1\n",
 			want: "repo_targets",
 		},
 		{
 			name: "repo_targets entry is closed",
-			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\n    templates: {git: https://example.com/templates}\nworkspace:\n  project_roots: [libs]\nrepo_targets:\n  python:\n    type: repo/uv/workspace@1\n    commands: [make setup]\n",
+			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\nworkspace:\n  project_roots: [libs]\nrepo_targets:\n  python:\n    type: repo/uv/workspace@1\n    commands: [make setup]\n",
 			want: "repo_targets",
 		},
 	}
@@ -123,7 +123,6 @@ func TestLoadRepoTargets(t *testing.T) {
 		"registries:\n" +
 		"  - name: cliwright\n" +
 		"    types: {git: https://example.com/types}\n" +
-		"    templates: {git: https://example.com/templates}\n" +
 		"workspace:\n  project_roots: [libs]\n" +
 		"repo_targets:\n" +
 		"  python:\n" +
@@ -169,6 +168,48 @@ func TestValidateRepoTargets(t *testing.T) {
 	}
 }
 
+// TestValidateRegistries covers the templates source rules: git template
+// sources are gone entirely, and templates.path is local-only (the registry's
+// types source must also be a path).
+func TestValidateRegistries(t *testing.T) {
+	tests := []struct {
+		name string
+		reg  Registry
+		want string // error substring; empty means valid
+	}{
+		{
+			name: "git types without templates",
+			reg:  Registry{Name: "cliwright", Types: Source{Git: "https://example.com/types"}},
+			want: "",
+		},
+		{
+			name: "path types with path templates",
+			reg:  Registry{Name: "local", Types: Source{Path: "types"}, Templates: Source{Path: "templates"}},
+			want: "",
+		},
+		{
+			name: "git templates rejected",
+			reg:  Registry{Name: "cliwright", Types: Source{Git: "https://example.com/types"}, Templates: Source{Git: "https://example.com/templates"}},
+			want: "templates.git is no longer supported",
+		},
+		{
+			name: "templates.path on git-backed registry rejected",
+			reg:  Registry{Name: "cliwright", Types: Source{Git: "https://example.com/types"}, Templates: Source{Path: "templates"}},
+			want: "templates.path is only allowed on a registry whose types source is a local path",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateRegistries(&RepoConfig{Registries: []Registry{tt.reg}})
+			if tt.want == "" && err != nil {
+				t.Fatalf("validateRegistries = %v, want nil", err)
+			}
+			if tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("validateRegistries = %v, want error containing %q", err, tt.want)
+			}
+		})
+	}
+}
 // TestSavePreservesComments is the critical round-trip test: load the
 // comment-heavy example, modify one field, save, and require the
 // modification, the comments, and schema validity to all survive.
