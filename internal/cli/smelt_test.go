@@ -114,6 +114,71 @@ func TestSmeltRequiresPathFlag(t *testing.T) {
 	}
 }
 
+func TestSmeltValidTemplateSmelts(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, map[string]string{
+		"project-type.json": smeltTypeContent,
+		"template/{{.PROJECT_NAME}}/jig.json":  `{"version":1,"variables":{"PROJECT_NAME":{"default":"demo"}}}`,
+		"template/{{.PROJECT_NAME}}/README.md": "# {{.PROJECT_NAME}}\n",
+	})
+	if _, err := run(t, "smelt", "--path", dir); err != nil {
+		t.Fatalf("smelt with a valid template: %v", err)
+	}
+	if _, err := run(t, "smelt", "--path", dir, "--validate"); err != nil {
+		t.Fatalf("smelt --validate with a valid template: %v", err)
+	}
+}
+
+func TestSmeltBrokenTemplateFails(t *testing.T) {
+	manifest := `{"version":1,"variables":{"PROJECT_NAME":{"default":"demo"},"EMAIL":{"default":"a@b.c"}}}`
+	tests := []struct {
+		name  string
+		files map[string]string
+	}{
+		{
+			name: "malformed placeholder in a file name",
+			files: map[string]string{
+				"template/{{.PROJECT_NAME}}/jig.json":                       manifest,
+				"template/{{.PROJECT_NAME}}/tests/test_{{.PROJECT_NAME}.py": "x\n",
+			},
+		},
+		{
+			name: "undeclared variable in a file body",
+			files: map[string]string{
+				"template/{{.PROJECT_NAME}}/jig.json":      manifest,
+				"template/{{.PROJECT_NAME}}/pyproject.toml": "email = \"{{.EMIAL}}\"\n",
+			},
+		},
+		{
+			name: "foreign template syntax",
+			files: map[string]string{
+				"template/{{.PROJECT_NAME}}/jig.json":    manifest,
+				"template/{{.PROJECT_NAME}}/__init__.py": "\"\"\"{{ cookiecutter.project_slug }}\"\"\"\n",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			tt.files["project-type.json"] = smeltTypeContent
+			dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, tt.files)
+			_, err := run(t, "smelt", "--path", dir)
+			if err == nil || !strings.Contains(err.Error(), "packaged template") {
+				t.Fatalf("error = %v, want a packaged-template failure", err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if strings.HasSuffix(e.Name(), ".ingot") {
+					t.Errorf("broken template still produced %s", e.Name())
+				}
+			}
+		})
+	}
+}
+
 func TestSmeltValidateWritesNothing(t *testing.T) {
 	root := t.TempDir()
 	dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, map[string]string{

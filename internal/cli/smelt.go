@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cliwright/jig"
 	"github.com/cliwright/smith/internal/ingot"
 	"github.com/cliwright/smith/internal/projecttype"
 )
@@ -34,7 +36,8 @@ directory. CI (the registry repo's "task publish") invokes this for every
 type; the sidecar is what "smith sync" verifies the download against.
 
 --validate runs every check short of writing: schema validation, the
-registry invariants, and an in-memory pack — but leaves the directory
+registry invariants, a trial render of the packaged template (when the
+type carries one), and an in-memory pack — but leaves the directory
 untouched. Use it in CI or before publishing to confirm a type is
 smeltable.`,
 		Args:         cobra.NoArgs,
@@ -74,6 +77,9 @@ func runSmelt(cmd *cobra.Command, arg string, validate bool) error {
 	if err := checkRegistryPosition(dir, pt); err != nil {
 		return fmt.Errorf("smith smelt: %w", err)
 	}
+	if err := validatePackedTemplate(dir); err != nil {
+		return fmt.Errorf("smith smelt: %w", err)
+	}
 
 	ingotBytes, err := ingot.Pack(dir)
 	if err != nil {
@@ -107,6 +113,34 @@ func runSmelt(cmd *cobra.Command, arg string, validate bool) error {
 	}
 	fmt.Fprintf(out, "wrote %s (%d file(s), %s)\nwrote %s\n",
 		filepath.Join(arg, artifactName), len(names), ingot.Hash(ingotBytes), filepath.Join(arg, artifactName+".sha256"))
+	return nil
+}
+
+// validatePackedTemplate renders the type's packaged template (when the
+// type carries one) into a throwaway directory with the manifest's default
+// values. A template that cannot render — malformed placeholders in file
+// names, references to undeclared variables, foreign template syntax —
+// fails the smelt here, at authoring time, instead of at scaffold time.
+func validatePackedTemplate(dir string) error {
+	vdir := filepath.Join(dir, "template")
+	manifestPath := filepath.Join(vdir, jig.TemplateDirName, jig.ManifestFileName)
+	if _, err := os.Stat(manifestPath); errors.Is(err, os.ErrNotExist) {
+		return nil // no template packed: nothing to validate
+	} else if err != nil {
+		return fmt.Errorf("checking %s: %w", manifestPath, err)
+	}
+	manifest, err := jig.LoadManifest(manifestPath)
+	if err != nil {
+		return fmt.Errorf("packaged template: %w", err)
+	}
+	tmp, err := os.MkdirTemp("", "smith-smelt-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if _, err := jig.Render(vdir, tmp, manifest.Defaults(), jig.Options{}); err != nil {
+		return fmt.Errorf("packaged template does not render with its manifest defaults: %w", err)
+	}
 	return nil
 }
 
