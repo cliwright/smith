@@ -53,7 +53,8 @@ type→types).
 The template itself ships the project's smith.yml; smith does not generate
 one. Variables are prompted for interactively unless --vars-file is given;
 --var key=value overrides individual values. On success the root is appended
-to workspace.project_roots if missing.
+to workspace.project_roots if missing — except for the "type" kind: a type
+source tree is not a project, so types/ is never added.
 
 The kind "type" scaffolds a registry project-type source tree instead of a
 project: the rendered <language>/<flavor>/<kind>/v<N>/project-type.json is
@@ -158,7 +159,9 @@ func runNew(cmd *cobra.Command, arg string) error {
 	fmt.Fprintf(out, "Created project from %s under %s/\n", src.desc, root)
 
 	// Success only: make sure the new root is declared, preserving comments.
-	if !slices.Contains(cfg.Workspace.ProjectRoots, root) {
+	// The "type" kind is the exception: a type source tree is not a project,
+	// so types/ never becomes a project root.
+	if kind != "type" && !slices.Contains(cfg.Workspace.ProjectRoots, root) {
 		cfg.Workspace.ProjectRoots = append(cfg.Workspace.ProjectRoots, root)
 		if err := config.Save(filepath.Join(repoRoot, cacheDirName, repoYMLName), cfg); err != nil {
 			return err
