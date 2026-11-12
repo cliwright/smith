@@ -24,7 +24,8 @@ smith new python/std/lib
   overrides individual values. Precedence: manifest defaults < vars-file <
   `--var` < interactive answers.
 - If the kind's root is not in `workspace.project_roots` yet, Smith appends
-  it, preserving your comments.
+  it, preserving your comments. The `type` kind is the exception: a type
+  source tree is not a project, so `types/` is never added.
 
 The template ships the project's `smith.yml` — name, type ref, and
 sensible defaults. Edit it after scaffolding.

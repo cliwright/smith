@@ -393,8 +393,8 @@ func TestNewTypeKindScaffoldsValidatesAndHintsSmelt(t *testing.T) {
 	if !strings.Contains(out, "next: smith smelt --path types/python/acme/lib/v1") {
 		t.Errorf("output missing smelt hint:\n%s", out)
 	}
-	if !slices.Contains(projectRoots(t, repo), "types") {
-		t.Errorf("project_roots = %v, want types appended", projectRoots(t, repo))
+	if slices.Contains(projectRoots(t, repo), "types") {
+		t.Errorf("project_roots = %v, want types NOT appended (a type tree is not a project)", projectRoots(t, repo))
 	}
 }
 
@@ -455,8 +455,8 @@ func TestNewTypeKindNoManifestIsANote(t *testing.T) {
 	if !strings.Contains(out, "no new project-type.json") {
 		t.Errorf("output missing note:\n%s", out)
 	}
-	if !slices.Contains(projectRoots(t, repo), "types") {
-		t.Errorf("project_roots = %v, want types appended (render succeeded)", projectRoots(t, repo))
+	if slices.Contains(projectRoots(t, repo), "types") {
+		t.Errorf("project_roots = %v, want types NOT appended even on a successful render", projectRoots(t, repo))
 	}
 }
 
