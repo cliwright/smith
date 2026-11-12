@@ -97,7 +97,9 @@ listing your dev registry first shadows the published one while you work.
 
 ## Publish
 
-Templates are moving into ingots: a type whose source directory contains a
-`template/` tree packs it into the ingot at `smith smelt` time, and the
-registry serves it with the type. Until your types ship that way, keep
-templates in a local templates directory as above.
+Templates ship inside ingots: a type whose source directory contains a
+`template/` tree packs it into the ingot at `smith smelt` time, and
+`smith new` renders the packaged, sidecar-verified bytes — falling back
+to your unsmelted source `template/` tree only when no ingot exists yet.
+Keep iterating against the local templates directory as above (it wins
+over the ingot), and smelt when the template is ready to ship.

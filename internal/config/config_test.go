@@ -210,6 +210,7 @@ func TestValidateRegistries(t *testing.T) {
 		})
 	}
 }
+
 // TestSavePreservesComments is the critical round-trip test: load the
 // comment-heavy example, modify one field, save, and require the
 // modification, the comments, and schema validity to all survive.

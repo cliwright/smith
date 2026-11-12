@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -13,7 +16,10 @@ import (
 	"github.com/cliwright/jig"
 	"github.com/cliwright/smith/internal/config"
 	"github.com/cliwright/smith/internal/discovery"
+	"github.com/cliwright/smith/internal/ingot"
 	"github.com/cliwright/smith/internal/projecttype"
+	"github.com/cliwright/smith/internal/sync"
+	"github.com/cliwright/smith/internal/typeref"
 )
 
 // kindRoots maps the kind segment of `smith new <language>/<flavor>/<kind>`
@@ -34,11 +40,15 @@ func newNewCmd() *cobra.Command {
 		Short: "Scaffold a new project from a jig template",
 		Long: `Scaffold a new project from a jig template.
 
-Renders the template <language>/<flavor>/<kind> with jig, resolving it from
-the templates.path of the first registry in .smith/repo.yml that provides it
-(templates sources are local-only; registries otherwise ship templates inside
-their ingots). The result lands under the root that kind maps to (lib→libs,
-tool→tools, service→services, image→images, infra→infra, type→types).
+Renders the template <language>/<flavor>/<kind> with jig, walking the
+registries in .smith/repo.yml in priority order. Per registry the template
+comes from: a local templates.path (the authoring override), else the
+smelted ingot under types.path — verified against its checked-in .sha256
+sidecar and unpacked to a temp dir — else an unsmelted source template/
+dir, so the authoring loop works before the first smelt. Remote registries
+cannot provide templates yet. The result lands under the root that kind
+maps to (lib→libs, tool→tools, service→services, image→images, infra→infra,
+type→types).
 
 The template itself ships the project's smith.yml; smith does not generate
 one. Variables are prompted for interactively unless --vars-file is given;
@@ -100,14 +110,12 @@ func runNew(cmd *cobra.Command, arg string) error {
 		return err
 	}
 
-	templatesAbs, err := findTemplateProvider(cfg, repoRoot, arg)
+	src, err := resolveTemplateSource(cfg, repoRoot, arg, version)
 	if err != nil {
 		return err
 	}
-	dir, err := jig.ResolveTemplate(templatesAbs, arg, version)
-	if err != nil {
-		return fmt.Errorf("smith new: %w", err)
-	}
+	defer src.cleanup()
+	dir := src.dir
 	manifest, err := jig.LoadManifest(filepath.Join(dir, jig.TemplateDirName, jig.ManifestFileName))
 	if err != nil {
 		return fmt.Errorf("smith new: %w", err)
@@ -147,8 +155,7 @@ func runNew(cmd *cobra.Command, arg string) error {
 		}
 	}
 
-	fmt.Fprintf(out, "Created project from template %s under %s/\n",
-		arg+"/"+filepath.Base(dir), root)
+	fmt.Fprintf(out, "Created project from %s under %s/\n", src.desc, root)
 
 	// Success only: make sure the new root is declared, preserving comments.
 	if !slices.Contains(cfg.Workspace.ProjectRoots, root) {
@@ -161,28 +168,139 @@ func runNew(cmd *cobra.Command, arg string) error {
 	return nil
 }
 
-// findTemplateProvider returns the templates directory of the first registry
-// (in priority order) that can provide the named template. A registry that
-// has no local templates source, or no such template under it, does not end
-// the search: templates are optional per registry while they migrate into
-// ingots.
-func findTemplateProvider(cfg *config.RepoConfig, repoRoot, name string) (string, error) {
+// templateSource is a resolved template ready to render: the version dir
+// (holding {{.PROJECT_NAME}}/) plus a human description for the success
+// line. cleanup releases any temp extraction and is always safe to call.
+type templateSource struct {
+	dir     string
+	desc    string
+	cleanup func()
+}
+
+// resolveTemplateSource finds the template for <language>/<flavor>/<kind>
+// by walking the registries in priority order. Per registry a local
+// templates.path (the authoring override) wins; otherwise a smelted ingot
+// under types.path is fetched, sidecar-verified, and unpacked to a temp
+// dir; an unsmelted source template/ dir is the last resort, so the
+// type-authoring loop works before the first smelt. Remote registries
+// cannot provide templates yet (the read API does not exist).
+func resolveTemplateSource(cfg *config.RepoConfig, repoRoot, name string, version int) (*templateSource, error) {
 	var searched []string
 	for _, reg := range cfg.Registries {
-		if reg.Templates.Path == "" {
-			continue
+		if reg.Templates.Path != "" {
+			dir := reg.Templates.Path
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(repoRoot, dir)
+			}
+			candidate := filepath.Join(dir, filepath.FromSlash(name))
+			searched = append(searched, candidate)
+			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+				vdir, err := jig.ResolveTemplate(dir, name, version)
+				if err != nil {
+					return nil, fmt.Errorf("smith new: %w", err)
+				}
+				return &templateSource{
+					dir:     vdir,
+					desc:    "template " + name + "/" + filepath.Base(vdir),
+					cleanup: func() {},
+				}, nil
+			}
 		}
-		dir := filepath.Join(repoRoot, reg.Templates.Path)
-		candidate := filepath.Join(dir, filepath.FromSlash(name))
-		searched = append(searched, candidate)
-		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-			return dir, nil
+		if reg.Types.Path != "" {
+			typesAbs := reg.Types.Path
+			if !filepath.IsAbs(typesAbs) {
+				typesAbs = filepath.Join(repoRoot, typesAbs)
+			}
+			searched = append(searched, filepath.Join(typesAbs, filepath.FromSlash(name)))
+			src, found, err := ingotTemplateSource(reg.Name, typesAbs, name, version)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				return src, nil
+			}
 		}
 	}
 	if len(searched) == 0 {
-		return "", fmt.Errorf("no registry with a local templates source (templates.path) configured in .smith/repo.yml — templates otherwise ship inside ingots")
+		return nil, fmt.Errorf("no registry with a local templates source (templates.path) or a path-backed types source in .smith/repo.yml — templates otherwise ship inside ingots, and remote registries cannot be read yet")
 	}
-	return "", fmt.Errorf("no template %q found (searched: %s)", name, strings.Join(searched, ", "))
+	return nil, fmt.Errorf("no template %q found (searched: %s)", name, strings.Join(searched, ", "))
+}
+
+// ingotTemplateSource resolves the template packaged inside a type under a
+// path-backed registry's types dir. found is false when the type (or its
+// template) is not there at all, so the search continues down the registry
+// priority list; a smelted ingot that cannot be verified or unpacked is a
+// hard error, as is a smelted ingot carrying no template.
+func ingotTemplateSource(regName, typesAbs, name string, version int) (src *templateSource, found bool, err error) {
+	n, err := resolveTypeVersion(typesAbs, name, version)
+	if err != nil {
+		return nil, false, nil
+	}
+	fetched, err := sync.FetchLocal(typesAbs, typeref.TypeRef{Name: name, Version: n})
+	switch {
+	case err == nil:
+		tmp, err := os.MkdirTemp("", "smith-new-*")
+		if err != nil {
+			return nil, false, fmt.Errorf("smith new: %w", err)
+		}
+		if err := ingot.Unpack(fetched.Content, tmp); err != nil {
+			os.RemoveAll(tmp)
+			return nil, false, fmt.Errorf("smith new: unpacking %s: %w", ingot.FileName(name, n), err)
+		}
+		vdir := filepath.Join(tmp, "template")
+		if info, err := os.Stat(filepath.Join(vdir, jig.TemplateDirName)); err != nil || !info.IsDir() {
+			os.RemoveAll(tmp)
+			return nil, false, fmt.Errorf("smith new: type %s@%d (registry %q) has no template — nothing to scaffold from", name, n, regName)
+		}
+		return &templateSource{
+			dir:     vdir,
+			desc:    fmt.Sprintf("ingot %s (registry %q)", ingot.FileName(name, n), regName),
+			cleanup: func() { os.RemoveAll(tmp) },
+		}, true, nil
+	case errors.Is(err, sync.ErrNotFound):
+		// Unsmelted dev loop: render straight from the source tree.
+		vdir := filepath.Join(typesAbs, filepath.FromSlash(name), "v"+strconv.Itoa(n), "template")
+		if info, err := os.Stat(filepath.Join(vdir, jig.TemplateDirName)); err == nil && info.IsDir() {
+			return &templateSource{
+				dir:     vdir,
+				desc:    fmt.Sprintf("template %s/v%d (unsmelted source, registry %q)", name, n, regName),
+				cleanup: func() {},
+			}, true, nil
+		}
+		return nil, false, nil
+	default:
+		return nil, false, fmt.Errorf("smith new: %w", err)
+	}
+}
+
+var typeVersionDirPattern = regexp.MustCompile(`^v([1-9][0-9]*)$`)
+
+// resolveTypeVersion picks the type version to read under typesAbs/<name>:
+// the flag value when given, else the highest v<N> directory. An error
+// means the type has no version directories there at all.
+func resolveTypeVersion(typesAbs, name string, version int) (int, error) {
+	if version > 0 {
+		return version, nil
+	}
+	entries, err := os.ReadDir(filepath.Join(typesAbs, filepath.FromSlash(name)))
+	if err != nil {
+		return 0, err
+	}
+	latest := 0
+	for _, e := range entries {
+		m := typeVersionDirPattern.FindStringSubmatch(e.Name())
+		if !e.IsDir() || m == nil {
+			continue
+		}
+		if n, err := strconv.Atoi(m[1]); err == nil && n > latest {
+			latest = n
+		}
+	}
+	if latest == 0 {
+		return 0, fmt.Errorf("no v<N> directories under %s", filepath.Join(typesAbs, filepath.FromSlash(name)))
+	}
+	return latest, nil
 }
 
 func knownKinds() string {

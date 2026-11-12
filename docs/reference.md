@@ -5,7 +5,7 @@
 | Command | What it does |
 |---|---|
 | `smith init` | Create `.smith/repo.yml` (seeds roots and a registry) and an empty lock. No-op if the repo is already initialized. |
-| `smith new <language>/<flavor>/<kind>` | Scaffold a project from a jig template. Kinds: `lib`, `tool`, `service`, `image`, `infra`, `type`. `--version N` picks the template version (default: latest); `--vars-file` renders non-interactively, `--var key=value` overrides single values. `type` scaffolds a project type instead of a project. |
+| `smith new <language>/<flavor>/<kind>` | Scaffold a project from a jig template: the registry's local `templates.path` override, else the type's smelted (sidecar-verified) ingot under `types.path`, else its unsmelted source `template/` tree. Kinds: `lib`, `tool`, `service`, `image`, `infra`, `type`. `--version N` picks the template version (default: latest); `--vars-file` renders non-interactively, `--var key=value` overrides single values. `type` scaffolds a project type instead of a project. |
 | `smith sync [name@version …]` | Fetch types (ingot + hash sidecar) into `.smith/types/` and pin them in `.smith/lock.json`. With arguments, sync only those types. Unions fetched types' `tools` into `repo.yml`. |
 | `smith sync --force` | Delete the lock and `.smith/types/`, then rebuild from scratch. Takes no type arguments. |
 | `smith smelt --path <dir>` | Pack a registry-layout type directory into its ingot + sidecar, enforcing that path and file agree on name and version. |

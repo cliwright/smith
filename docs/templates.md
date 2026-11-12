@@ -42,11 +42,11 @@ and prints the next step: `smith smelt --path …`. See
 
 ## Where templates live
 
-Templates are in transition. The end state is that they ship *inside
-ingots* — a type's packed artifact may carry a `template/` directory, and
-`smith new` renders it straight from the installed type. While that lands,
-templates are read from a local directory: a registry whose types source
-is a `path` (a local registry) may also carry a `templates.path`:
+Templates ship *inside ingots*: a type whose source directory carries a
+`template/` tree packs it into the ingot at `smith smelt` time, and
+`smith new` renders straight from the packaged artifact — the same bytes
+`smith sync` would install. A registry whose types source is a `path` (a
+local registry) may also carry a `templates.path`:
 
 ```yaml
 registries:
@@ -60,10 +60,21 @@ hatch for developing templates (and for bootstrapping type templates
 themselves) before they ship in ingots. `templates.git` sources no longer
 exist — remote registries have no templates section at all.
 
-`smith new` walks registries in priority order and renders from the
-**first registry that provides the template**. A registry with no
-templates source, or no such template under it, does not end the search;
-the not-found error lists every directory that was tried.
+`smith new` walks registries in priority order; within one registry the
+template comes from the first of these that exists:
+
+1. **`templates.path`** — the local authoring override.
+2. **The smelted ingot** under `types.path` — fetched, verified against
+   its checked-in `.sha256` sidecar, and unpacked to a temp directory.
+   This is what you scaffolded with is what `smith sync` installs.
+3. **The unsmelted source `template/`** directory under `types.path`, so
+   the type-authoring loop works before the first smelt.
+
+A registry that provides none of these does not end the search; the
+not-found error lists every directory that was tried. Remote registries
+cannot provide templates yet (the read API does not exist). Note the
+ingot wins over the source tree: if you edit a packaged template, re-run
+`smith smelt` or your edits are ignored.
 
 ## The contract for template authors
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cliwright/smith/internal/config"
+	"github.com/cliwright/smith/internal/ingot"
 )
 
 // writeNewRepo creates an initialized repo whose single local registry reads
@@ -53,6 +55,62 @@ func writeTemplate(t *testing.T, repo, name string, version int, files map[strin
 			t.Fatal(err)
 		}
 	}
+}
+
+// writeTypeSource creates the source tree <repo>/types/<name>/v<N>: a
+// minimal project-type.json plus, when files is non-nil, a template
+// skeleton (jig.json plus the given files, slash-relative to
+// {{.PROJECT_NAME}}). It returns the version directory.
+func writeTypeSource(t *testing.T, repo, name string, version int, files map[string]string) string {
+	t.Helper()
+	vdir := filepath.Join(repo, "types", filepath.FromSlash(name), "v"+strconv.Itoa(version))
+	if err := os.MkdirAll(vdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pt := fmt.Sprintf(`{"name": %q, "version": %d, "description": "x", "tools": ["uv"], "targets": {"build": ["uv build"]}}`, name, version)
+	if err := os.WriteFile(filepath.Join(vdir, "project-type.json"), []byte(pt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if files != nil {
+		skel := filepath.Join(vdir, "template", "{{.PROJECT_NAME}}")
+		all := map[string]string{
+			"jig.json": `{"version": 1, "variables": {"PROJECT_NAME": {"default": "my-project"}}}`,
+		}
+		for rel, content := range files {
+			all[rel] = content
+		}
+		for rel, content := range all {
+			p := filepath.Join(skel, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return vdir
+}
+
+// writeSmeltedType writes the source tree and then packs it the way smith
+// smelt does: <flat-name>.ingot plus its .sha256 sidecar inside v<N>. It
+// returns the artifact path.
+func writeSmeltedType(t *testing.T, repo, name string, version int, files map[string]string) string {
+	t.Helper()
+	vdir := writeTypeSource(t, repo, name, version, files)
+	packed, err := ingot.Pack(vdir)
+	if err != nil {
+		t.Fatalf("ingot.Pack: %v", err)
+	}
+	artifact := filepath.Join(vdir, ingot.FileName(name, version))
+	if err := os.WriteFile(artifact, packed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := fmt.Sprintf("%s  %s\n", strings.TrimPrefix(ingot.Hash(packed), "sha256:"), ingot.FileName(name, version))
+	if err := os.WriteFile(artifact+".sha256", []byte(sidecar), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return artifact
 }
 
 // writeVars renders values to a JSON vars file for non-interactive renders.
@@ -444,6 +502,143 @@ func TestNewTypeKindV2NextToExistingV1(t *testing.T) {
 	}
 	if !strings.Contains(out, "next: smith smelt --path types/python/acme/lib/v2") {
 		t.Errorf("output missing v2 smelt hint:\n%s", out)
+	}
+}
+
+func TestNewFallsBackToSmeltedIngot(t *testing.T) {
+	repo := t.TempDir()
+	writeNewRepo(t, repo)
+	writeSmeltedType(t, repo, "python/std/lib", 1, map[string]string{
+		"smith.yml": "version: 1\n",
+		"README.md": "# {{.PROJECT_NAME}} from ingot\n",
+	})
+	// Edits after smelting must NOT leak into the render: the packaged,
+	// sidecar-verified bytes are what get rendered.
+	vdir := filepath.Join(repo, "types", "python", "std", "lib", "v1")
+	readme := filepath.Join(vdir, "template", "{{.PROJECT_NAME}}", "README.md")
+	if err := os.WriteFile(readme, []byte("edited after smelt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	out, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
+	if err != nil {
+		t.Fatalf("new: %v\noutput:\n%s", err, out)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "libs", "widget", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "# widget from ingot\n" {
+		t.Errorf("README = %q, want the packaged (pre-edit) content", data)
+	}
+	if !strings.Contains(out, `ingot python-std-lib@v1.ingot (registry "local")`) {
+		t.Errorf("output missing ingot source line:\n%s", out)
+	}
+}
+
+func TestNewIngotFallbackVersionSelection(t *testing.T) {
+	repo := t.TempDir()
+	writeNewRepo(t, repo)
+	writeSmeltedType(t, repo, "python/std/lib", 1, map[string]string{"VERSION.txt": "one"})
+	writeSmeltedType(t, repo, "python/std/lib", 2, map[string]string{"VERSION.txt": "two"})
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "latest"}))
+	if err != nil {
+		t.Fatalf("new (latest): %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "libs", "latest", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "two" {
+		t.Errorf("default render = %q, want latest version v2", data)
+	}
+
+	_, err = run(t, "new", "python/std/lib", "--version", "1",
+		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "pinned"}))
+	if err != nil {
+		t.Fatalf("new (--version 1): %v", err)
+	}
+	data, err = os.ReadFile(filepath.Join(repo, "libs", "pinned", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "one" {
+		t.Errorf("--version 1 render = %q, want v1 content", data)
+	}
+}
+
+func TestNewIngotFallbackSidecarMismatchFails(t *testing.T) {
+	repo := t.TempDir()
+	writeNewRepo(t, repo)
+	artifact := writeSmeltedType(t, repo, "python/std/lib", 1, map[string]string{"smith.yml": "version: 1\n"})
+	// Tamper with the artifact after the sidecar was written.
+	if err := os.WriteFile(artifact, []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
+	if err == nil || !strings.Contains(err.Error(), "sidecar mismatch") {
+		t.Fatalf("error = %v, want sidecar mismatch", err)
+	}
+}
+
+func TestNewFallsBackToUnsmeltedSourceTemplate(t *testing.T) {
+	repo := t.TempDir()
+	writeNewRepo(t, repo)
+	writeTypeSource(t, repo, "python/std/lib", 1, map[string]string{
+		"README.md": "# {{.PROJECT_NAME}} from source\n",
+	})
+	t.Chdir(repo)
+
+	out, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
+	if err != nil {
+		t.Fatalf("new: %v\noutput:\n%s", err, out)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "libs", "widget", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "# widget from source\n" {
+		t.Errorf("README = %q, want source-tree content", data)
+	}
+	if !strings.Contains(out, `(unsmelted source, registry "local")`) {
+		t.Errorf("output missing unsmelted-source note:\n%s", out)
+	}
+}
+
+func TestNewTemplatesPathWinsOverIngot(t *testing.T) {
+	repo := t.TempDir()
+	writeNewRepo(t, repo)
+	writeTemplate(t, repo, "python/std/lib", 1, map[string]string{"ORIGIN.txt": "templates-path"})
+	writeSmeltedType(t, repo, "python/std/lib", 1, map[string]string{"ORIGIN.txt": "ingot"})
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "libs", "widget", "ORIGIN.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "templates-path" {
+		t.Errorf("rendered from %q, want the local templates.path override", data)
+	}
+}
+
+func TestNewIngotWithoutTemplateFails(t *testing.T) {
+	repo := t.TempDir()
+	writeNewRepo(t, repo)
+	writeSmeltedType(t, repo, "python/std/lib", 1, nil)
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
+	if err == nil || !strings.Contains(err.Error(), "has no template") {
+		t.Fatalf("error = %v, want no-template error", err)
 	}
 }
 

@@ -1,0 +1,11 @@
+version: "3"
+
+# Escape hatch for when the installed smith binary is broken (e.g. a
+# repo.yml schema change the old binary can't parse) and `smith build smith`
+# is therefore unusable. Task runs from this directory.
+
+tasks:
+  build:
+    desc: Build the smith binary into the repo-root bin/ directory
+    cmds:
+      - go build -o ../../bin/smith ./cmd/smith
