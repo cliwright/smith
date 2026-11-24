@@ -138,7 +138,11 @@ func validatePackedTemplate(dir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if _, err := jig.Render(vdir, tmp, manifest.Defaults(), jig.Options{}); err != nil {
+	defaults, err := manifest.Defaults()
+	if err != nil {
+		return fmt.Errorf("packaged template defaults: %w", err)
+	}
+	if _, err := jig.Render(vdir, tmp, defaults, jig.Options{}); err != nil {
 		return fmt.Errorf("packaged template does not render with its manifest defaults: %w", err)
 	}
 	return nil

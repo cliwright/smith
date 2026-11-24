@@ -117,7 +117,7 @@ func TestSmeltRequiresPathFlag(t *testing.T) {
 func TestSmeltValidTemplateSmelts(t *testing.T) {
 	root := t.TempDir()
 	dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, map[string]string{
-		"project-type.json": smeltTypeContent,
+		"project-type.json":                    smeltTypeContent,
 		"template/{{.PROJECT_NAME}}/jig.json":  `{"version":1,"variables":{"PROJECT_NAME":{"default":"demo"}}}`,
 		"template/{{.PROJECT_NAME}}/README.md": "# {{.PROJECT_NAME}}\n",
 	})
@@ -145,7 +145,7 @@ func TestSmeltBrokenTemplateFails(t *testing.T) {
 		{
 			name: "undeclared variable in a file body",
 			files: map[string]string{
-				"template/{{.PROJECT_NAME}}/jig.json":      manifest,
+				"template/{{.PROJECT_NAME}}/jig.json":       manifest,
 				"template/{{.PROJECT_NAME}}/pyproject.toml": "email = \"{{.EMIAL}}\"\n",
 			},
 		},
