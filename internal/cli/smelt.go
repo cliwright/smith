@@ -69,23 +69,7 @@ func runSmelt(cmd *cobra.Command, arg string, validate bool) error {
 	if err != nil {
 		return fmt.Errorf("smith smelt: %w", err)
 	}
-	ptPath := filepath.Join(dir, "project-type.json")
-	pt, err := projecttype.Load(ptPath)
-	if err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
-	}
-	if err := checkRegistryPosition(dir, pt); err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
-	}
-	if err := validatePackedTemplate(dir); err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
-	}
-
-	ingotBytes, err := ingot.Pack(dir)
-	if err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
-	}
-	names, err := ingot.List(ingotBytes)
+	pt, ingotBytes, names, err := smeltType(dir)
 	if err != nil {
 		return fmt.Errorf("smith smelt: %w", err)
 	}
@@ -97,14 +81,9 @@ func runSmelt(cmd *cobra.Command, arg string, validate bool) error {
 	}
 
 	artifactName := ingot.FileName(pt.Name, pt.Version)
-	artifact := filepath.Join(dir, artifactName)
-	if err := os.WriteFile(artifact, ingotBytes, 0o644); err != nil {
-		return fmt.Errorf("smith smelt: writing %s: %w", artifact, err)
-	}
-	sidecar := artifact + ".sha256"
-	sidecarBody := fmt.Sprintf("%s  %s\n", strings.TrimPrefix(ingot.Hash(ingotBytes), "sha256:"), artifactName)
-	if err := os.WriteFile(sidecar, []byte(sidecarBody), 0o644); err != nil {
-		return fmt.Errorf("smith smelt: writing %s: %w", sidecar, err)
+	artifact, sidecar, err := writeArtifact(dir, artifactName, ingotBytes)
+	if err != nil {
+		return fmt.Errorf("smith smelt: %w", err)
 	}
 
 	out := stdout(cmd)
@@ -112,8 +91,50 @@ func runSmelt(cmd *cobra.Command, arg string, validate bool) error {
 		fmt.Fprintf(out, "  packed %s\n", name)
 	}
 	fmt.Fprintf(out, "wrote %s (%d file(s), %s)\nwrote %s\n",
-		filepath.Join(arg, artifactName), len(names), ingot.Hash(ingotBytes), filepath.Join(arg, artifactName+".sha256"))
+		artifact, len(names), ingot.Hash(ingotBytes), sidecar)
 	return nil
+}
+
+// smeltType validates a registry type directory (schema via Load, the
+// registry-position invariants, a trial render of any packaged template)
+// and packs it in memory. Shared by `smith smelt` and `smith publish`.
+func smeltType(dir string) (pt *projecttype.ProjectType, ingotBytes []byte, names []string, err error) {
+	ptPath := filepath.Join(dir, "project-type.json")
+	pt, err = projecttype.Load(ptPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := checkRegistryPosition(dir, pt); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := validatePackedTemplate(dir); err != nil {
+		return nil, nil, nil, err
+	}
+
+	ingotBytes, err = ingot.Pack(dir)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	names, err = ingot.List(ingotBytes)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return pt, ingotBytes, names, nil
+}
+
+// writeArtifact writes <flat-name>.ingot and its .sha256 sidecar into dir,
+// returning both paths.
+func writeArtifact(dir, artifactName string, ingotBytes []byte) (artifact, sidecar string, err error) {
+	artifact = filepath.Join(dir, artifactName)
+	if err := os.WriteFile(artifact, ingotBytes, 0o644); err != nil {
+		return "", "", fmt.Errorf("writing %s: %w", artifact, err)
+	}
+	sidecar = artifact + ".sha256"
+	sidecarBody := fmt.Sprintf("%s  %s\n", strings.TrimPrefix(ingot.Hash(ingotBytes), "sha256:"), artifactName)
+	if err := os.WriteFile(sidecar, []byte(sidecarBody), 0o644); err != nil {
+		return "", "", fmt.Errorf("writing %s: %w", sidecar, err)
+	}
+	return artifact, sidecar, nil
 }
 
 // validatePackedTemplate renders the type's packaged template (when the

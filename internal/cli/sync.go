@@ -350,6 +350,11 @@ type namedBase struct {
 func registryBases(cfg *config.RepoConfig, repoRoot string) ([]namedBase, error) {
 	var bases []namedBase
 	for _, reg := range cfg.Registries {
+		if reg.Types.API != "" {
+			// api sources are publish-only until the fetch half lands
+			// (docs/specs/features/publish.md, slice 2).
+			continue
+		}
 		if reg.Types.Path != "" {
 			abs := reg.Types.Path
 			if !filepath.IsAbs(abs) {

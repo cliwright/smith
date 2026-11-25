@@ -112,12 +112,13 @@
       }
     },
     "source": {
-      "description": "A registry source: either a git URL or a local filesystem path (dev only).",
+      "description": "A registry source: a git URL, a local filesystem path (dev only), or a registry API endpoint.",
       "type": "object",
       "additionalProperties": false,
       "oneOf": [
         { "required": ["git"] },
-        { "required": ["path"] }
+        { "required": ["path"] },
+        { "required": ["api", "namespace"] }
       ],
       "properties": {
         "git": {
@@ -129,6 +130,17 @@
           "type": "string",
           "minLength": 1,
           "description": "Local directory, read in place; dev escape hatch."
+        },
+        "api": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Base URL of a registry API. Publish target for `smith publish`; sync support arrives with the fetch half (see docs/specs/features/publish.md)."
+        },
+        "namespace": {
+          "type": "string",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+          "description": "Namespace slug an api source acts on. Required with api; rejected on any other source kind (enforced by smith, not by this schema)."
         }
       }
     }

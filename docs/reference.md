@@ -9,6 +9,7 @@
 | `smith sync [name@version …]` | Fetch types (ingot + hash sidecar) into `.smith/types/` and pin them in `.smith/lock.json`. With arguments, sync only those types. Unions fetched types' `tools` into `repo.yml`. |
 | `smith sync --force` | Delete the lock and `.smith/types/`, then rebuild from scratch. Takes no type arguments. |
 | `smith smelt --path <dir>` | Pack a registry-layout type directory into its ingot + sidecar, enforcing that path and file agree on name and version. |
+| `smith publish --path <dir> [--registry <name>]` | Smelt a type and push the ingot to a registry API (`types: {api, namespace}` in repo.yml). Token from `SMITH_TOKEN_<REGISTRY_NAME>` or `SMITH_REGISTRY_TOKEN`. Versions are immutable; re-publishing is refused. |
 | `smith doctor` | Probe every tool your repo needs (repo `tools` plus all type `tools`) with `<tool> --version`. Non-zero exit when anything is missing. |
 | `smith version` | Print the Smith version. |
 

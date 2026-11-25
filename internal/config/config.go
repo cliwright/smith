@@ -10,6 +10,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -66,15 +67,20 @@ type Registry struct {
 	Templates Source `json:"templates,omitempty" yaml:"templates,omitempty"`
 }
 
-// Source locates a registry: a git URL, or a local path (dev only).
+// Source locates a registry: a git URL, a local path (dev only), or a
+// registry API endpoint (publish target for `smith publish`; sync support
+// arrives with the fetch half). Namespace is the slug an API source acts
+// on — required with API, rejected on any other source kind.
 type Source struct {
-	Git  string `json:"git,omitempty" yaml:"git,omitempty"`
-	Path string `json:"path,omitempty" yaml:"path,omitempty"`
+	Git       string `json:"git,omitempty" yaml:"git,omitempty"`
+	Path      string `json:"path,omitempty" yaml:"path,omitempty"`
+	API       string `json:"api,omitempty" yaml:"api,omitempty"`
+	Namespace string `json:"namespace,omitempty" yaml:"namespace,omitempty"`
 }
 
 // IsZero lets yaml.v3 omit an unset Templates source under omitempty.
 func (s Source) IsZero() bool {
-	return s.Git == "" && s.Path == ""
+	return s.Git == "" && s.Path == "" && s.API == "" && s.Namespace == ""
 }
 
 // Workspace declares where smith looks for projects.
@@ -112,9 +118,11 @@ func Load(path string) (*RepoConfig, error) {
 }
 
 // validateRegistries enforces the registry source rules the schema cannot:
-// templates sources are local-only. Templates otherwise ship inside ingots
-// (template/ in the packed artifact); until then a path-backed (local)
-// registry may carry a templates.path for `smith new` to render from.
+// templates sources are local-only, namespace belongs to api sources, and
+// api URLs are https (http only for loopback dev). Templates otherwise ship
+// inside ingots (template/ in the packed artifact); until then a
+// path-backed (local) registry may carry a templates.path for `smith new`
+// to render from.
 func validateRegistries(cfg *RepoConfig) error {
 	for _, reg := range cfg.Registries {
 		if reg.Templates.Git != "" {
@@ -123,8 +131,38 @@ func validateRegistries(cfg *RepoConfig) error {
 		if reg.Templates.Path != "" && reg.Types.Path == "" {
 			return fmt.Errorf("registry %q: templates.path is only allowed on a registry whose types source is a local path", reg.Name)
 		}
+		if reg.Types.Namespace != "" && reg.Types.API == "" {
+			return fmt.Errorf("registry %q: namespace is only meaningful on an api types source", reg.Name)
+		}
+		if reg.Templates.Namespace != "" {
+			return fmt.Errorf("registry %q: namespace is only meaningful on a types source", reg.Name)
+		}
+		if reg.Types.API != "" {
+			if err := validateAPIURL(reg.Types.API); err != nil {
+				return fmt.Errorf("registry %q: %w", reg.Name, err)
+			}
+		}
 	}
 	return nil
+}
+
+// validateAPIURL requires an absolute http(s) URL; plain http is allowed
+// only for loopback hosts (the local dev registry).
+func validateAPIURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("api source %q is not an absolute URL", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		switch u.Hostname() {
+		case "localhost", "127.0.0.1", "::1":
+			return nil
+		}
+	}
+	return fmt.Errorf("api source %q must use https (http is allowed for loopback dev only)", raw)
 }
 
 // validateRepoTargets enforces the attachment constraint at load:
