@@ -860,8 +860,8 @@ func registrySourceLabel(cfg *config.RepoConfig, name string) string {
 		if reg.Types.Path != "" {
 			return fmt.Sprintf("local registry %q", name)
 		}
-		if reg.Types.API != "" {
-			return fmt.Sprintf("registry %q via api (%s)", name, reg.Types.API)
+		if reg.Types.Index != "" {
+			return fmt.Sprintf("registry %q via index (%s)", name, reg.Types.Index)
 		}
 		return fmt.Sprintf("registry %q via github", name)
 	}

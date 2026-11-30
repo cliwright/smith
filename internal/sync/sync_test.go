@@ -261,3 +261,130 @@ func TestFetchLocal(t *testing.T) {
 		}
 	})
 }
+
+// serveIndexRegistry serves indexBody at /registry.json plus each of
+// artifacts (path → bytes) — a static index registry for tests.
+func serveIndexRegistry(t *testing.T, indexBody string, artifacts map[string][]byte) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/registry.json", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, indexBody)
+	})
+	for path, content := range artifacts {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(content)
+		})
+	}
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestFetchIndex(t *testing.T) {
+	validBody := `{"version":1,"types":{"python/astral/lib":{"description":"x","versions":{"1":{"sha256":"` + strings.Repeat("a", 64) + `","url":"/a"}}}}}`
+
+	t.Run("happy path", func(t *testing.T) {
+		server := serveIndexRegistry(t, validBody, nil)
+		idx, err := FetchIndex(context.Background(), server.Client(), server.URL+"/registry.json")
+		if err != nil {
+			t.Fatalf("FetchIndex: %v", err)
+		}
+		entry, err := idx.Lookup("python/astral/lib", 1)
+		if err != nil {
+			t.Fatalf("Lookup: %v", err)
+		}
+		if len(entry.SHA256) != 64 || entry.URL != "/a" {
+			t.Errorf("entry = %+v", entry)
+		}
+	})
+
+	t.Run("malformed JSON is a hard error, not ErrNotFound", func(t *testing.T) {
+		server := serveIndexRegistry(t, "not json", nil)
+		_, err := FetchIndex(context.Background(), server.Client(), server.URL+"/registry.json")
+		if err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("FetchIndex error = %v, want a hard malformed-JSON error", err)
+		}
+	})
+
+	t.Run("wrong version is rejected", func(t *testing.T) {
+		server := serveIndexRegistry(t, `{"version":2,"types":{}}`, nil)
+		_, err := FetchIndex(context.Background(), server.Client(), server.URL+"/registry.json")
+		if err == nil || !strings.Contains(err.Error(), "version 2") {
+			t.Errorf("FetchIndex error = %v, want the version error", err)
+		}
+	})
+}
+
+func TestIndexLookup(t *testing.T) {
+	idx := &RegistryIndex{Version: 1, Types: map[string]IndexType{
+		"python/astral/lib": {
+			Description: "x",
+			Versions: map[string]IndexVersion{
+				"1": {SHA256: strings.Repeat("a", 64), URL: "https://x/y.ingot"},
+				"2": {SHA256: "not-hex", URL: "https://x/z.ingot"},
+				"3": {SHA256: strings.Repeat("b", 64)},
+			},
+		},
+	}}
+
+	for _, tc := range []struct {
+		name     string
+		typeName string
+		version  int
+		want     string // error substring; "notfound" wants an ErrNotFound wrap
+	}{
+		{"unknown name", "go/std/tool", 1, "notfound"},
+		{"unknown version", "python/astral/lib", 9, "notfound"},
+		{"malformed sha256", "python/astral/lib", 2, "malformed"},
+		{"missing URL", "python/astral/lib", 3, "no artifact URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := idx.Lookup(tc.typeName, tc.version)
+			if err == nil {
+				t.Fatalf("Lookup succeeded, want %q error", tc.want)
+			}
+			if tc.want == "notfound" {
+				if !errors.Is(err, ErrNotFound) {
+					t.Errorf("Lookup error = %v, want ErrNotFound wrap", err)
+				}
+			} else if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Lookup error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestFetchFromIndex(t *testing.T) {
+	content := packForTest(t, map[string]string{"project-type.json": `{"name":"python/astral/lib","version":1,"description":"x","tools":["python"],"targets":{"build":["true"]}}`})
+	hash := strings.TrimPrefix(ingot.Hash(content), "sha256:")
+
+	t.Run("happy path", func(t *testing.T) {
+		server := serveIndexRegistry(t, "", map[string][]byte{"/a": content})
+		entry := &IndexVersion{SHA256: hash, URL: server.URL + "/a"}
+		ft, err := FetchFromIndex(context.Background(), server.Client(), entry, mustRef(t, "python/astral/lib@1"))
+		if err != nil {
+			t.Fatalf("FetchFromIndex: %v", err)
+		}
+		if string(ft.Content) != string(content) {
+			t.Errorf("Content mismatch")
+		}
+	})
+
+	t.Run("hash mismatch is a hard error", func(t *testing.T) {
+		server := serveIndexRegistry(t, "", map[string][]byte{"/a": content})
+		entry := &IndexVersion{SHA256: strings.Repeat("0", 64), URL: server.URL + "/a"}
+		_, err := FetchFromIndex(context.Background(), server.Client(), entry, mustRef(t, "python/astral/lib@1"))
+		if err == nil || !strings.Contains(err.Error(), "index hash mismatch") {
+			t.Errorf("FetchFromIndex error = %v, want the mismatch error", err)
+		}
+	})
+
+	t.Run("artifact 404 is ErrNotFound", func(t *testing.T) {
+		server := serveIndexRegistry(t, "", nil)
+		entry := &IndexVersion{SHA256: hash, URL: server.URL + "/missing"}
+		_, err := FetchFromIndex(context.Background(), server.Client(), entry, mustRef(t, "python/astral/lib@1"))
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("FetchFromIndex error = %v, want ErrNotFound wrap", err)
+		}
+	})
+}

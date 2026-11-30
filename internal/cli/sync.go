@@ -144,6 +144,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	out := stdout(cmd)
+	idxCache := map[string]*syncpkg.RegistryIndex{}
 
 	var staged []stagedInstall
 	var fetchedRefs []typeref.TypeRef
@@ -169,7 +170,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		ft, base, err := fetchWithFallback(context.Background(), client, bases, ref)
+		ft, base, err := fetchWithFallback(context.Background(), client, bases, ref, idxCache)
 		if err != nil {
 			return err
 		}
@@ -336,51 +337,55 @@ func loadExistingLock(lockPath string) (*lock.Lock, error) {
 	return loaded, nil
 }
 
-// namedBase is one registry in repo.yml priority order: either a raw-content
-// HTTP base (local empty) or a local registry tree root (base empty).
+// namedBase is one registry in resolution order: a local registry tree
+// root (local set), a raw-content HTTP base (base set), or a static index
+// URL (index set).
 type namedBase struct {
 	name  string
-	base  string // raw-content HTTP base
+	base  string // raw-content HTTP base (git source)
 	local string // local directory in registry layout (types.path source)
+	index string // static registry index URL (index source)
 }
 
-// registryBases maps the repo's registries (repo.yml priority order) to
-// fetch locations: git sources become raw base URLs, path sources stay local
-// directories read in place. Relative paths resolve against the repo root.
+// registryBases maps the repo's registries to fetch locations. Local path
+// registries ALWAYS resolve before remote ones (index or git), regardless
+// of declared position — an in-progress local type must never be shadowed
+// by the published one; declared order governs within each class. Relative
+// paths resolve against the repo root.
 func registryBases(cfg *config.RepoConfig, repoRoot string) ([]namedBase, error) {
-	var bases []namedBase
+	var locals, remotes []namedBase
 	for _, reg := range cfg.Registries {
-		if reg.Types.API != "" {
-			// api sources are publish-only until the fetch half lands
-			// (docs/specs/features/publish.md, slice 2).
-			continue
-		}
 		if reg.Types.Path != "" {
 			abs := reg.Types.Path
 			if !filepath.IsAbs(abs) {
 				abs = filepath.Join(repoRoot, abs)
 			}
-			bases = append(bases, namedBase{name: reg.Name, local: abs})
+			locals = append(locals, namedBase{name: reg.Name, local: abs})
+			continue
+		}
+		if reg.Types.Index != "" {
+			remotes = append(remotes, namedBase{name: reg.Name, index: reg.Types.Index})
 			continue
 		}
 		base, err := rawBaseURL(reg.Types.Git)
 		if err != nil {
 			return nil, fmt.Errorf("registry %q: %w", reg.Name, err)
 		}
-		bases = append(bases, namedBase{name: reg.Name, base: base})
+		remotes = append(remotes, namedBase{name: reg.Name, base: base})
 	}
-	return bases, nil
+	return append(locals, remotes...), nil
 }
 
-// fetchWithFallback tries each registry in priority order; only "not here"
-// (HTTP 404, or a missing file for a local source) moves on to the next.
-// It returns the chosen registry so the caller can pin the lock with its
-// name and tell a local path source (auto-trusted at install time) from a
-// remote git one (never auto-trusted). When every registry misses, the
-// error names the ref.
-func fetchWithFallback(ctx context.Context, client *http.Client, bases []namedBase, ref typeref.TypeRef) (*syncpkg.FetchedType, namedBase, error) {
+// fetchWithFallback tries each registry in resolution order; only "not
+// here" (HTTP 404, a missing file for a local source, or a ref absent from
+// an index) moves on to the next. It returns the chosen registry so the
+// caller can pin the lock with its name and tell a local path source
+// (auto-trusted at install time) from a remote one (never auto-trusted).
+// idxCache memoizes each index registry's index for the run — one GET per
+// registry per sync. When every registry misses, the error names the ref.
+func fetchWithFallback(ctx context.Context, client *http.Client, bases []namedBase, ref typeref.TypeRef, idxCache map[string]*syncpkg.RegistryIndex) (*syncpkg.FetchedType, namedBase, error) {
 	for _, b := range bases {
-		ft, err := fetchFrom(ctx, client, b, ref)
+		ft, err := fetchFrom(ctx, client, b, ref, idxCache)
 		if errors.Is(err, syncpkg.ErrNotFound) {
 			continue
 		}
@@ -392,10 +397,28 @@ func fetchWithFallback(ctx context.Context, client *http.Client, bases []namedBa
 	return nil, namedBase{}, fmt.Errorf("type %s not found in any configured registry (check name/version or that it's published)", ref)
 }
 
-// fetchFrom fetches one ref from one registry, local or HTTP.
-func fetchFrom(ctx context.Context, client *http.Client, b namedBase, ref typeref.TypeRef) (*syncpkg.FetchedType, error) {
+// fetchFrom fetches one ref from one registry: local disk, an index source
+// (lookup, then artifact GET verified against the index hash), or a
+// raw-content git base.
+func fetchFrom(ctx context.Context, client *http.Client, b namedBase, ref typeref.TypeRef, idxCache map[string]*syncpkg.RegistryIndex) (*syncpkg.FetchedType, error) {
 	if b.local != "" {
 		return syncpkg.FetchLocal(b.local, ref)
+	}
+	if b.index != "" {
+		idx, ok := idxCache[b.index]
+		if !ok {
+			var err error
+			idx, err = syncpkg.FetchIndex(ctx, client, b.index)
+			if err != nil {
+				return nil, err
+			}
+			idxCache[b.index] = idx
+		}
+		entry, err := idx.Lookup(ref.Name, ref.Version)
+		if err != nil {
+			return nil, err
+		}
+		return syncpkg.FetchFromIndex(ctx, client, entry, ref)
 	}
 	return syncpkg.Fetch(ctx, client, b.base, ref)
 }

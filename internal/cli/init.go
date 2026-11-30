@@ -22,8 +22,6 @@ import (
 var templates embed.FS
 
 const (
-	registryName = "cliwright"
-	typesGitURL  = "https://github.com/cliwright/smith-project-types"
 	cacheDirName = ".smith"
 	repoYMLName  = "repo.yml"
 	lockJSONName = "lock.json"

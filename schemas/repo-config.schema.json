@@ -112,13 +112,13 @@
       }
     },
     "source": {
-      "description": "A registry source: a git URL, a local filesystem path (dev only), or a registry API endpoint.",
+      "description": "A registry source: a git URL, a local filesystem path (dev only), or a static registry index served over HTTP.",
       "type": "object",
       "additionalProperties": false,
       "oneOf": [
         { "required": ["git"] },
         { "required": ["path"] },
-        { "required": ["api", "namespace"] }
+        { "required": ["index"] }
       ],
       "properties": {
         "git": {
@@ -131,16 +131,10 @@
           "minLength": 1,
           "description": "Local directory, read in place; dev escape hatch."
         },
-        "api": {
+        "index": {
           "type": "string",
           "minLength": 1,
-          "description": "Base URL of a registry API. Publish target for `smith publish`; sync support arrives with the fetch half (see docs/specs/features/publish.md)."
-        },
-        "namespace": {
-          "type": "string",
-          "maxLength": 63,
-          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
-          "description": "Namespace slug an api source acts on. Required with api; rejected on any other source kind (enforced by smith, not by this schema)."
+          "description": "URL of a static registry index (registry.json) — the aqua/mise-style model: the index maps name@version to an artifact URL plus its sha256 (see docs/specs/features/new-registry.md)."
         }
       }
     }

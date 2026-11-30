@@ -1143,3 +1143,165 @@ func TestSyncUpToDateKeepsMarker(t *testing.T) {
 		t.Errorf("marker status = %v, err = %v; want Trusted after the no-op sync", status, err)
 	}
 }
+
+// fakeIndexRegistry serves a static registry index at /registry.json plus
+// the artifact files the index points at — the new-registry.md transport.
+// artifacts maps "<name>@<version>" to ingot bytes; artifact URLs are
+// <server>/artifacts/<flat>.ingot and the index is built once the test
+// server exists. corrupt zeroes every hash in the served index.
+type fakeIndexRegistry struct {
+	server    *httptest.Server
+	artifacts map[string][]byte
+	corrupt   bool
+	indexHits int32
+}
+
+func newFakeIndexRegistry(t *testing.T, artifacts map[string][]byte) *fakeIndexRegistry {
+	t.Helper()
+	f := &fakeIndexRegistry{artifacts: artifacts}
+	mux := http.NewServeMux()
+	for ref, content := range artifacts {
+		name, ver, _ := strings.Cut(ref, "@")
+		path := fmt.Sprintf("/artifacts/%s@%s.ingot", strings.ReplaceAll(name, "/", "-"), ver)
+		mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(content)
+		}))
+	}
+	mux.HandleFunc("/registry.json", func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&f.indexHits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, f.indexJSON())
+	})
+	f.server = httptest.NewServer(mux)
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+// indexJSON renders the index document with absolute artifact URLs (only
+// known after the server started).
+func (f *fakeIndexRegistry) indexJSON() string {
+	var b strings.Builder
+	b.WriteString(`{"version":1,"types":{`)
+	first := true
+	for ref, content := range f.artifacts {
+		if !first {
+			b.WriteString(",")
+		}
+		first = false
+		name, ver, _ := strings.Cut(ref, "@")
+		sha := strings.TrimPrefix(ingot.Hash(content), "sha256:")
+		if f.corrupt {
+			sha = strings.Repeat("0", 64)
+		}
+		url := fmt.Sprintf("%s/artifacts/%s@%s.ingot", f.server.URL, strings.ReplaceAll(name, "/", "-"), ver)
+		fmt.Fprintf(&b, "%q:{\"description\":\"test type\",\"versions\":{%q:{\"sha256\":%q,\"url\":%q}}}",
+			name, ver, sha, url)
+	}
+	b.WriteString("}}")
+	return b.String()
+}
+
+func (f *fakeIndexRegistry) url() string { return f.server.URL + "/registry.json" }
+
+func TestSyncFetchesFromIndex(t *testing.T) {
+	libIngot := packFilesForTest(t, map[string]string{"project-type.json": testTypeContent})
+	toolIngot := packFilesForTest(t, map[string]string{"project-type.json": `{"name":"go/std/tool","version":2,"description":"x","tools":["go"],"targets":{"build":["go build ./..."]}}`})
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"python/astral/lib@1": libIngot,
+		"go/std/tool@2":       toolIngot,
+	})
+
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}},
+		map[string][2]string{
+			"libs/demo": {"demo", "python/astral/lib@1"},
+			"libs/tool": {"tool", "go/std/tool@2"},
+		})
+	t.Chdir(repo)
+
+	out, err := run(t, "sync")
+	if err != nil {
+		t.Fatalf("sync: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "fetched from cliwright") {
+		t.Errorf("output missing the fetch line:\n%s", out)
+	}
+	if strings.Contains(out, "trusted (local source)") {
+		t.Errorf("a remote index source must not auto-trust:\n%s", out)
+	}
+	installed := filepath.Join(repo, ".smith", "types", "python", "astral", "lib@v1")
+	if _, err := os.Stat(filepath.Join(installed, "project-type.json")); err != nil {
+		t.Errorf("type not installed: %v", err)
+	}
+	lk, err := lock.Load(lockPathIn(repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, ok := lk.Types["python/astral/lib@1"]
+	if !ok || pin.Registry != "cliwright" || pin.Hash != ingot.Hash(libIngot) {
+		t.Errorf("lock pin = %+v (ok=%v)", pin, ok)
+	}
+	// The index is fetched once per registry per run, not once per ref.
+	if hits := atomic.LoadInt32(&f.indexHits); hits != 1 {
+		t.Errorf("index fetched %d times, want 1 for a two-ref sync", hits)
+	}
+}
+
+func TestSyncIndexHashMismatch(t *testing.T) {
+	libIngot := packFilesForTest(t, map[string]string{"project-type.json": testTypeContent})
+	f := newFakeIndexRegistry(t, map[string][]byte{"python/astral/lib@1": libIngot})
+	f.corrupt = true
+
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}},
+		map[string][2]string{"libs/demo": {"demo", "python/astral/lib@1"}})
+	t.Chdir(repo)
+
+	_, err := run(t, "sync")
+	if err == nil || !strings.Contains(err.Error(), "index hash mismatch") {
+		t.Fatalf("sync = %v, want the index hash mismatch error", err)
+	}
+}
+
+func TestSyncIndexMissIsNotFound(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{})
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}},
+		map[string][2]string{"libs/demo": {"demo", "python/astral/lib@1"}})
+	t.Chdir(repo)
+
+	_, err := run(t, "sync")
+	if err == nil || !strings.Contains(err.Error(), "not found in any configured registry") {
+		t.Fatalf("sync = %v, want the not-found error", err)
+	}
+}
+
+func TestSyncLocalShadowsDeclaredRemote(t *testing.T) {
+	// The remote index is declared FIRST, but local path registries always
+	// resolve before remote ones (new-registry.md): the local type wins
+	// even though the index could serve the same ref.
+	libIngot := packFilesForTest(t, map[string]string{"project-type.json": testTypeContent})
+	f := newFakeIndexRegistry(t, map[string][]byte{"python/astral/lib@1": libIngot})
+
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{
+		{"cliwright", "index: " + f.url()},
+		{"local", "path: types"},
+	}, map[string][2]string{"libs/demo": {"demo", "python/astral/lib@1"}})
+	writeLocalType(t, filepath.Join(repo, "types"), "python/astral/lib", 1, testTypeContent)
+	t.Chdir(repo)
+
+	out, err := run(t, "sync")
+	if err != nil {
+		t.Fatalf("sync: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "fetched from local") {
+		t.Errorf("local registry should shadow the declared-first remote:\n%s", out)
+	}
+	if !strings.Contains(out, "trusted (local source)") {
+		t.Errorf("local installs auto-trust:\n%s", out)
+	}
+	if hits := atomic.LoadInt32(&f.indexHits); hits != 0 {
+		t.Errorf("the shadowed remote index was still fetched (%d hits)", hits)
+	}
+}

@@ -94,16 +94,6 @@ func TestLoadRejectsInvalidDocs(t *testing.T) {
 			yaml: "version: 1\nname: demo\nregistries:\n  - name: cliwright\n    types: {git: https://example.com/types}\nworkspace:\n  project_roots: [libs]\nrepo_targets:\n  python:\n    type: repo/uv/workspace@1\n    commands: [make setup]\n",
 			want: "repo_targets",
 		},
-		{
-			name: "api source requires namespace",
-			yaml: "version: 1\nname: demo\nregistries:\n  - name: cloud\n    types: {api: https://registry.example.com}\nworkspace:\n  project_roots: [libs]\n",
-			want: "types",
-		},
-		{
-			name: "namespace must be a slug",
-			yaml: "version: 1\nname: demo\nregistries:\n  - name: cloud\n    types: {api: https://registry.example.com, namespace: 'Not_A_Slug!'}\nworkspace:\n  project_roots: [libs]\n",
-			want: "namespace",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -208,38 +198,33 @@ func TestValidateRegistries(t *testing.T) {
 			want: "templates.path is only allowed on a registry whose types source is a local path",
 		},
 		{
-			name: "api types with namespace over https",
-			reg:  Registry{Name: "cloud", Types: Source{API: "https://registry.example.com", Namespace: "cliwright"}},
+			name: "index types over https",
+			reg:  Registry{Name: "cliwright", Types: Source{Index: "https://registry.cliwright.dev/registry.json"}},
 			want: "",
 		},
 		{
-			name: "api types over loopback http",
-			reg:  Registry{Name: "local-api", Types: Source{API: "http://localhost:8000", Namespace: "cliwright"}},
+			name: "index types over loopback http",
+			reg:  Registry{Name: "local-index", Types: Source{Index: "http://localhost:8000/registry.json"}},
 			want: "",
 		},
 		{
-			name: "api types over non-loopback http rejected",
-			reg:  Registry{Name: "cloud", Types: Source{API: "http://registry.example.com", Namespace: "cliwright"}},
+			name: "index types over non-loopback http rejected",
+			reg:  Registry{Name: "cliwright", Types: Source{Index: "http://registry.example.com/registry.json"}},
 			want: "must use https",
 		},
 		{
-			name: "api source must be absolute",
-			reg:  Registry{Name: "cloud", Types: Source{API: "registry.example.com", Namespace: "cliwright"}},
+			name: "index source must be absolute",
+			reg:  Registry{Name: "cliwright", Types: Source{Index: "registry.example.com/registry.json"}},
 			want: "is not an absolute URL",
 		},
 		{
-			name: "namespace without api rejected",
-			reg:  Registry{Name: "cliwright", Types: Source{Git: "https://example.com/types", Namespace: "cliwright"}},
-			want: "namespace is only meaningful on an api types source",
+			name: "index on templates source rejected",
+			reg:  Registry{Name: "local", Types: Source{Path: "types"}, Templates: Source{Index: "https://registry.cliwright.dev/registry.json"}},
+			want: "templates come from inside ingots",
 		},
 		{
-			name: "namespace on templates source rejected",
-			reg:  Registry{Name: "local", Types: Source{Path: "types"}, Templates: Source{Path: "templates", Namespace: "cliwright"}},
-			want: "namespace is only meaningful on a types source",
-		},
-		{
-			name: "templates.path on api-backed registry rejected",
-			reg:  Registry{Name: "cloud", Types: Source{API: "https://registry.example.com", Namespace: "cliwright"}, Templates: Source{Path: "templates"}},
+			name: "templates.path on index-backed registry rejected",
+			reg:  Registry{Name: "cliwright", Types: Source{Index: "https://registry.cliwright.dev/registry.json"}, Templates: Source{Path: "templates"}},
 			want: "templates.path is only allowed on a registry whose types source is a local path",
 		},
 	}
@@ -336,11 +321,11 @@ func TestSaveFreshConfig(t *testing.T) {
 	}
 }
 
-// TestLoadAPISource covers the happy path for an api registry: the source
-// decodes and both fields land on the typed config.
-func TestLoadAPISource(t *testing.T) {
+// TestLoadIndexSource covers the happy path for an index registry: the
+// source decodes and the URL lands on the typed config.
+func TestLoadIndexSource(t *testing.T) {
 	yaml := "version: 1\nname: demo\nregistries:\n" +
-		"  - name: cloud\n    types:\n      api: https://registry.example.com\n      namespace: cliwright\n" +
+		"  - name: cliwright\n    types:\n      index: https://registry.cliwright.dev/registry.json\n" +
 		"workspace:\n  project_roots: [libs]\n"
 	path := filepath.Join(t.TempDir(), "repo.yml")
 	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
@@ -351,7 +336,7 @@ func TestLoadAPISource(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	types := cfg.Registries[0].Types
-	if types.API != "https://registry.example.com" || types.Namespace != "cliwright" {
+	if types.Index != "https://registry.cliwright.dev/registry.json" {
 		t.Errorf("Types = %+v", types)
 	}
 }

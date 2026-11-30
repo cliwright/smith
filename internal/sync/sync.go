@@ -1,6 +1,9 @@
 // Package sync fetches project types from registries: raw-content HTTP
-// against GitHub, or a local directory in registry layout (a registry
-// source's "path" — the dev escape hatch for authoring loops).
+// against GitHub, a static registry index served over HTTP (the
+// aqua/mise-style model — the index maps name@version to an artifact URL
+// plus its sha256, replacing the per-file sidecar), or a local directory
+// in registry layout (a registry source's "path" — the dev escape hatch
+// for authoring loops).
 //
 // Transport is deliberately minimal: a registry source of the form
 // {git: "https://github.com/<org>/<repo>"} maps to the raw-content base
@@ -16,6 +19,7 @@ package sync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/cliwright/smith/internal/ingot"
@@ -142,4 +147,86 @@ func get(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: HTTP %s", url, resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+}
+
+// RegistryIndex is the parsed registry.json served by an index source: the
+// aqua/mise-style static catalog mapping name@version to an artifact URL
+// plus its sha256. The index entry plays the sidecar's role for this
+// transport (publisher hash → lock pin → installed verification).
+type RegistryIndex struct {
+	Version int                  `json:"version"`
+	Types   map[string]IndexType `json:"types"`
+}
+
+// IndexType is one type's catalog entry: display metadata plus a version
+// map keyed by the decimal version number ("1", "2", …).
+type IndexType struct {
+	Description string                  `json:"description"`
+	Versions    map[string]IndexVersion `json:"versions"`
+}
+
+// IndexVersion is one published version: the artifact URL and the sha256
+// the artifact must hash to (lowercase hex, like the sidecar format).
+type IndexVersion struct {
+	SHA256 string `json:"sha256"`
+	URL    string `json:"url"`
+}
+
+// FetchIndex downloads and parses a registry index. Every failure —
+// network, non-2xx, malformed JSON, wrong version — is a hard error: a
+// broken index means a broken registry, not a missing type. Callers fetch
+// once per registry per sync run; sync always goes to the network (sync is
+// the explicit freshness verb — a cached index recreates the stale-sync
+// bug class), and browsing commands get their own TTL cache when they
+// land.
+func FetchIndex(ctx context.Context, client *http.Client, url string) (*RegistryIndex, error) {
+	data, err := get(ctx, client, url)
+	if err != nil {
+		return nil, fmt.Errorf("registry index: %w", err)
+	}
+	var idx RegistryIndex
+	if err := json.Unmarshal(data, &idx); err != nil {
+		return nil, fmt.Errorf("registry index %s is not valid JSON: %w", url, err)
+	}
+	if idx.Version != 1 {
+		return nil, fmt.Errorf("registry index %s has version %d, want 1", url, idx.Version)
+	}
+	if idx.Types == nil {
+		return nil, fmt.Errorf("registry index %s has no types map", url)
+	}
+	return &idx, nil
+}
+
+// Lookup resolves name@version in the index. A missing name or version is
+// an ErrNotFound wrap so the caller falls through to the next registry.
+func (idx *RegistryIndex) Lookup(name string, version int) (*IndexVersion, error) {
+	t, ok := idx.Types[name]
+	if !ok {
+		return nil, fmt.Errorf("type %s@%d: %w", name, version, ErrNotFound)
+	}
+	entry, ok := t.Versions[strconv.Itoa(version)]
+	if !ok {
+		return nil, fmt.Errorf("type %s@%d: %w", name, version, ErrNotFound)
+	}
+	if !sidecarHashPattern.MatchString(entry.SHA256) {
+		return nil, fmt.Errorf("type %s@%d: index sha256 %q is malformed", name, version, entry.SHA256)
+	}
+	if entry.URL == "" {
+		return nil, fmt.Errorf("type %s@%d: index entry has no artifact URL", name, version)
+	}
+	return &entry, nil
+}
+
+// FetchFromIndex downloads the artifact named by the index entry and
+// verifies its hash against the entry — the index replaces the per-file
+// sidecar for this transport.
+func FetchFromIndex(ctx context.Context, client *http.Client, entry *IndexVersion, ref typeref.TypeRef) (*FetchedType, error) {
+	content, err := get(ctx, client, entry.URL)
+	if err != nil {
+		return nil, fmt.Errorf("type %s: %w", ref, err)
+	}
+	if got := strings.TrimPrefix(ingot.Hash(content), "sha256:"); got != entry.SHA256 {
+		return nil, fmt.Errorf("type %s: index hash mismatch (registry content changed; if it persists the registry is broken)", ref)
+	}
+	return &FetchedType{Content: content, Hash: ingot.Hash(content)}, nil
 }

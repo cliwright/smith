@@ -55,13 +55,18 @@ func TestInitFreshDir(t *testing.T) {
 	}
 	for _, comment := range []string{
 		"# .smith/repo.yml — Smith repository configuration",
-		"# Registry sources, in priority order: first match wins when a type or",
+		"# Registry sources. Local path registries ALWAYS resolve before remote",
 		"# Tools required to work in this repo, checked by `smith doctor` against PATH",
 		"# Smith ONLY traverses these directories looking for smith.yml projects —",
 	} {
 		if !strings.Contains(string(data), comment) {
 			t.Errorf("repo.yml missing comment %q", comment)
 		}
+	}
+
+	// The default registry is the public index, seeded explicitly.
+	if len(cfg.Registries) != 1 || cfg.Registries[0].Types.Index != "https://registry.cliwright.dev/registry.json" {
+		t.Errorf("Registries = %+v, want the cliwright index registry", cfg.Registries)
 	}
 
 	// lock.json loads through internal/lock: nothing pinned yet.

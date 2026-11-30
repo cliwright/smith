@@ -5,10 +5,10 @@ Types come from registries. A registry is a named entry in
 
 ```yaml
 registries:
-  - name: cliwright
-    types:     { git: https://github.com/cliwright/smith-project-types }
   - name: local
     types:     { path: types }        # a registry tree inside this repo
+  - name: cliwright
+    types:     { index: https://registry.cliwright.dev/registry.json }
 ```
 
 A path-backed (local) registry may additionally carry a `templates` source
@@ -16,10 +16,20 @@ A path-backed (local) registry may additionally carry a `templates` source
 registries have no templates section: templates ship inside the ingots
 themselves.
 
-Order is priority. When Smith looks for a type, it asks each registry in
-list order and stops at the first one that has it.
+Local registries win, always. Path sources resolve before remote ones
+(index or git) regardless of where they appear in the list — your
+in-progress local type is never shadowed by the published one. Within each
+class, declared order is priority: Smith asks each registry in order and
+stops at the first one that has the type.
 
-## Two kinds of source
+## Three kinds of source
+
+**`index` — a static registry catalog served over HTTPS.** The default
+public registry. Smith fetches the catalog (`registry.json`, mapping
+`name@version` to an artifact URL plus its sha256) once per registry per
+sync — sync always goes to the network, there is no index cache on this
+path — resolves the type, downloads the artifact, and verifies it against
+the index hash. The catalog entry plays the sidecar's role.
 
 **`git` — a GitHub repository.** Smith fetches over plain HTTPS from the
 repo's default branch: no clone, no GitHub API, no commit pinning. For

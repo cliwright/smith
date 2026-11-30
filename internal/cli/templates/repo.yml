@@ -4,13 +4,17 @@ version: 1
 # Required. Identifies the monorepo (display, lock provenance).
 name: {{ printf "%q" .Name }}
 
-# Registry sources, in priority order: first match wins when a type or
-# template exists in more than one registry. `git:` URLs today; local `path:`
-# allowed for development. Templates ship inside ingots; only a path-backed
-# (local) registry may keep a templates.path for `smith new`.
+# Registry sources. Local path registries ALWAYS resolve before remote
+# ones (index or git), regardless of position — an in-progress local type
+# is never shadowed by the published one; declared order governs within
+# each class. `index:` is a static registry catalog (registry.json mapping
+# name@version to an artifact URL + sha256 — the default public registry);
+# `git:` fetches raw content from GitHub; local `path:` is the dev escape
+# hatch for authoring types. Templates ship inside ingots; only a
+# path-backed (local) registry may keep a templates.path for `smith new`.
 registries:
   - name: cliwright
-    types:     { git: https://github.com/cliwright/smith-project-types }
+    types:     { index: https://registry.cliwright.dev/registry.json }
 
 # Tools required to work in this repo, checked by `smith doctor` against PATH
 # (BYOT — Smith never installs anything). `smith sync` appends tools required
