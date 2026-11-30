@@ -170,7 +170,7 @@ func TestPublishConflictIsAnImmutabilityError(t *testing.T) {
 }
 
 func TestPublishSurfacesServerDetail(t *testing.T) {
-	reg := newFakeRegistry(t, http.StatusBadRequest, `{"detail":"ingot failed validation"}`)
+	reg := newFakeRegistry(t, http.StatusBadRequest, `{"detail":"ingot failed validation","errors":["missing project-type.json","bad template"]}`)
 	repo := writePublishRepo(t, apiRegistryYAML("demo", reg.server.URL, "cliwright"))
 	dir := writeRegistryTypeDir(t, repo, "python/astral/lib", 1, map[string]string{
 		"project-type.json": smeltTypeContent,
@@ -181,6 +181,9 @@ func TestPublishSurfacesServerDetail(t *testing.T) {
 	_, err := run(t, "publish", "--path", dir)
 	if err == nil || !strings.Contains(err.Error(), "ingot failed validation") {
 		t.Fatalf("publish = %v, want the server's detail", err)
+	}
+	if !strings.Contains(err.Error(), "missing project-type.json; bad template") {
+		t.Errorf("publish = %v, want the server's errors list", err)
 	}
 }
 

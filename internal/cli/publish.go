@@ -254,10 +254,14 @@ func postIngot(cmd *cobra.Command, reg *config.Registry, token, name string, ver
 func publishError(status int, body []byte, reg *config.Registry, name string, version int) error {
 	detail := strings.TrimSpace(string(body))
 	var parsed struct {
-		Detail string `json:"detail"`
+		Detail string   `json:"detail"`
+		Errors []string `json:"errors"`
 	}
 	if err := json.Unmarshal(body, &parsed); err == nil && parsed.Detail != "" {
 		detail = parsed.Detail
+		if len(parsed.Errors) > 0 {
+			detail += ": " + strings.Join(parsed.Errors, "; ")
+		}
 	}
 	if status == http.StatusConflict {
 		return fmt.Errorf("smith publish: %s/%s@%d already published (versions are immutable) — bump the type's version to publish a change",
