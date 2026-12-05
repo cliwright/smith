@@ -267,16 +267,26 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 		return nil, fmt.Errorf("resolving repo root: %w", err)
 	}
 
-	mergedParams, err := targetrun.ResolveParams(absRoot, p, rt, rc.cliArgs)
+	mergedParams, includeParams, err := targetrun.ResolveParams(absRoot, p, rt, rc.cliArgs)
 	if err != nil {
 		return nil, err
+	}
+	// A per-target view of a namespaced (include-owned) target shows the
+	// include's param scope; every other view shows the main scope.
+	ns := ""
+	if target != "" {
+		ns = rt.IncludeNamespace(target)
+	}
+	scopeParams := mergedParams
+	if ns != "" {
+		scopeParams = includeParams[ns]
 	}
 	// The rendering context for type/manifest environment values mirrors a
 	// run: merged params plus the computed vars, with SMITH_TYPE_DIR bound
 	// per type — the OWNING type's dir for a per-target view.
 	contextFor := func(t *projecttype.ProjectType) map[string]string {
-		context := make(map[string]string, len(mergedParams)+len(targetrun.ReservedTemplateVars))
-		for key, value := range mergedParams {
+		context := make(map[string]string, len(scopeParams)+len(targetrun.ReservedTemplateVars))
+		for key, value := range scopeParams {
 			context[key] = value
 		}
 		for key, value := range targetrun.ComputedVars(absRoot, p.Dir, p.Manifest.Name, rt.Dirs[refOf(t)], rc.cliArgs) {
@@ -342,14 +352,33 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 		return nil, dotenv.NoOverlayError(env)
 	}
 
-	for _, t := range rt.Types {
+	if ns != "" {
+		t := rt.Includes[ns].Type
 		typeEnv, err := renderEnv(t.Environment, contextFor(t))
 		if err != nil {
-			return nil, fmt.Errorf("type %s environment: %w", refOf(t), err)
+			return nil, fmt.Errorf("include %q type %s environment: %w", ns, refOf(t), err)
 		}
-		typeSource := fmt.Sprintf("type %s environment", refOf(t))
+		typeSource := fmt.Sprintf("include %q type %s environment", ns, refOf(t))
 		for _, key := range sortedEnvKeys(typeEnv) {
 			set(key, typeEnv[key], typeSource)
+		}
+		entryEnv, err := renderEnv(p.Manifest.Includes[ns].Environment, contextFor(t))
+		if err != nil {
+			return nil, fmt.Errorf("include %q environment: %w", ns, err)
+		}
+		for _, key := range sortedEnvKeys(entryEnv) {
+			set(key, entryEnv[key], fmt.Sprintf("include %q environment", ns))
+		}
+	} else {
+		for _, t := range rt.Types {
+			typeEnv, err := renderEnv(t.Environment, contextFor(t))
+			if err != nil {
+				return nil, fmt.Errorf("type %s environment: %w", refOf(t), err)
+			}
+			typeSource := fmt.Sprintf("type %s environment", refOf(t))
+			for _, key := range sortedEnvKeys(typeEnv) {
+				set(key, typeEnv[key], typeSource)
+			}
 		}
 	}
 	manifestContext := contextFor(rt.Types[0])

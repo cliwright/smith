@@ -48,6 +48,12 @@ Layers 2–5 exist only when you opt in; see below. Layers 6–7 render as
 templates over params and the `SMITH_*` variables, and they exist so types
 and manifests can set values a developer's shell cannot shadow by accident.
 
+For a namespaced target (one owned by an [`include:`](smith-yml.md#type-includes)
+entry), layer 6 is replaced by the include's own scope — the included type's
+`environment`, then the include entry's `environment` — so the main type's
+variables never leak into the include's steps, nor the reverse. Layers 7–9
+are project-wide and apply unchanged.
+
 ## Selecting an environment: `--env`
 
 `--env` picks a named environment, such as `dev` or `prod`. It drives the

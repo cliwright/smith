@@ -5,7 +5,11 @@
 // name (sugar: dep's "build" before this project's "build") or a mapping
 // naming either a project or a repo attachment alias (repo key), with
 // targets and before keys (both default to [build]). type accepts one ref
-// as a bare string (sugar) or several as a list.
+// as a bare string (sugar) or several as a list (deprecated in favor of
+// include). include maps a namespace to an attached capability type — a
+// bare ref (sugar) or a mapping with the ref plus scoped params/environment
+// overrides — and every target of the included type is reachable as
+// <namespace>.<target>.
 package manifest
 
 import (
@@ -45,8 +49,74 @@ type Manifest struct {
 	// two values as the type's working_dir; empty means inherit the type's
 	// setting (project when the type omits it).
 	WorkingDir string `json:"working_dir,omitempty" yaml:"working_dir,omitempty"`
+	// Includes are the project's attached capability types by namespace:
+	// every target of an included type is reachable as <namespace>.<target>.
+	// Includes are manifest-only (depth 1 — an included type cannot
+	// include), and each include's params/environment scope to that
+	// include, never merging with the main types'.
+	Includes map[string]Include `json:"include,omitempty" yaml:"include,omitempty"`
 
 	node *yaml.Node
+}
+
+// Include is one entry of the include map: a type ref plus overrides scoped
+// to that include. The sugar string form ("changelog:
+// changelog/git-cliff/repo@1") and the explicit mapping form both decode
+// into this type; an entry with no params and no environment marshals back
+// as the sugar string.
+type Include struct {
+	Type        typeref.TypeRef   `json:"type" yaml:"type"`
+	Params      map[string]string `json:"params,omitempty" yaml:"params,omitempty"`
+	Environment map[string]string `json:"environment,omitempty" yaml:"environment,omitempty"`
+}
+
+// UnmarshalYAML accepts either the sugar scalar form (a bare type ref) or
+// the explicit mapping form (type plus scoped params/environment).
+func (in *Include) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		if value.Tag != "!!str" {
+			return fmt.Errorf("include must be a type ref or a mapping, got %s", value.ShortTag())
+		}
+		ref, err := typeref.Parse(value.Value)
+		if err != nil {
+			return err
+		}
+		in.Type = ref
+		return nil
+	}
+	var raw struct {
+		Type        string            `yaml:"type"`
+		Params      map[string]string `yaml:"params,omitempty"`
+		Environment map[string]string `yaml:"environment,omitempty"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return fmt.Errorf("include: %w", err)
+	}
+	ref, err := typeref.Parse(raw.Type)
+	if err != nil {
+		return err
+	}
+	in.Type = ref
+	in.Params = raw.Params
+	in.Environment = raw.Environment
+	return nil
+}
+
+// MarshalYAML emits the sugar scalar form when the include carries no
+// params and no environment, and the explicit mapping form otherwise.
+func (in Include) MarshalYAML() (any, error) {
+	if len(in.Params) == 0 && len(in.Environment) == 0 {
+		return in.Type.String(), nil
+	}
+	return struct {
+		Type        string            `yaml:"type"`
+		Params      map[string]string `yaml:"params,omitempty"`
+		Environment map[string]string `yaml:"environment,omitempty"`
+	}{
+		Type:        in.Type.String(),
+		Params:      in.Params,
+		Environment: in.Environment,
+	}, nil
 }
 
 // Dependency is one entry of depends_on. The sugar string form and the

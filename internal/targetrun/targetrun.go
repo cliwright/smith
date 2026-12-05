@@ -43,10 +43,36 @@ func (n Node) less(o Node) bool {
 // target (steps, environment) and per param (phase-A rendering), so identity
 // is preserved rather than synthesized into one merged type.
 type Resolved struct {
-	Types    []*projecttype.ProjectType // declaration order
+	Types    []*projecttype.ProjectType // main types, declaration order
 	ByTarget map[string]*projecttype.ProjectType
 	ByParam  map[string]*projecttype.ProjectType
 	Dirs     map[string]string // "name@version" → absolute installed dir (.smith/types/<name>@v<N>)
+	// Includes are the manifest's attached capability types by namespace.
+	// Each include's Type is a prefixed copy (every target and depends_on
+	// entry namespaced <ns>.<target>), and ByTarget maps those prefixed
+	// names to it, so the graph machinery treats namespaced targets
+	// uniformly. Params and environment stay unprefixed on the copy: an
+	// include renders and runs in its own scope.
+	Includes map[string]*Include
+}
+
+// Include is one namespaced attached type of a project.
+type Include struct {
+	Type *projecttype.ProjectType // prefixed copy; Name/Version unchanged
+}
+
+// IncludeNamespace returns the include namespace owning target, or "" when
+// the target belongs to the main types. A namespace owns exactly the
+// targets carrying its "<ns>." prefix; main-type dotted targets colliding
+// with an include namespace are rejected at resolution, so the lookup is
+// unambiguous.
+func (rt *Resolved) IncludeNamespace(target string) string {
+	if i := strings.IndexByte(target, '.'); i > 0 {
+		if _, ok := rt.Includes[target[:i]]; ok {
+			return target[:i]
+		}
+	}
+	return ""
 }
 
 // ref is the canonical "name@version" form of a resolved type, keying Dirs.
@@ -89,7 +115,11 @@ type Plan struct {
 	resolved map[string]*Resolved         // by project name
 	dirs     map[string]string            // project name → absolute project dir
 	projects map[string]discovery.Project // by project name
-	params   map[string]map[string]string // project name → merged params
+	params   map[string]map[string]string // project name → merged main-type params
+	// includeParams holds each project's per-namespace merged include
+	// params (project name → namespace → params); a namespaced target
+	// renders against its owning include's scope, never the main params.
+	includeParams map[string]map[string]map[string]string
 
 	// Dotenv configuration, set by the caller before PrepareDotenv and
 	// Execute. RepoDotenv mirrors the dotenv: key of .smith/repo.yml;
@@ -174,16 +204,19 @@ func phaseAError(p discovery.Project, t *projecttype.ProjectType, key string, er
 }
 
 // ResolveParams merges type defaults with rendered manifest overrides for one
-// project. Defaults merge across rt.Types in declaration order (param keys
-// are disjoint by composition). Phase A (strict): manifest param values
+// project, for the main types and for each include in its own scope.
+// Defaults merge across rt.Types in declaration order (param keys are
+// disjoint by composition); each include's defaults stay in that include's
+// returned map, keyed by namespace. Phase A (strict): manifest param values
 // render against the computed vars ONLY — a value referencing another param
-// is a hard error naming project, key, and type. A manifest param no type
-// declares is likewise a hard error naming the project's types; each value
-// renders with SMITH_TYPE_DIR bound to the OWNING type's installed dir.
-// cliArgs is the invocation's "--" passthrough ("" when absent).
-// Exported for the --context and help views, which resolve a single project
-// without building a graph.
-func ResolveParams(absRoot string, p discovery.Project, rt *Resolved, cliArgs string) (map[string]string, error) {
+// is a hard error naming project, key, and type. A manifest param no main
+// type declares is likewise a hard error naming the project's types, and an
+// include override its included type does not declare is a hard error
+// naming the namespace; each value renders with SMITH_TYPE_DIR bound to the
+// OWNING type's installed dir. cliArgs is the invocation's "--" passthrough
+// ("" when absent). Exported for the --context and help views, which
+// resolve a single project without building a graph.
+func ResolveParams(absRoot string, p discovery.Project, rt *Resolved, cliArgs string) (map[string]string, map[string]map[string]string, error) {
 	merged := map[string]string{}
 	for _, t := range rt.Types {
 		for key, def := range t.Defaults() {
@@ -198,16 +231,45 @@ func ResolveParams(absRoot string, p discovery.Project, rt *Resolved, cliArgs st
 	for _, key := range keys {
 		owner, declared := rt.ByParam[key]
 		if !declared {
-			return nil, fmt.Errorf("project %q (%s) sets param %q, which the type does not declare",
+			return nil, nil, fmt.Errorf("project %q (%s) sets param %q, which the type does not declare",
 				p.Manifest.Name, rt.TypeLabel(), key)
 		}
 		rendered, err := projecttype.RenderTemplate(p.Manifest.Params[key], ComputedVars(absRoot, p.Dir, p.Manifest.Name, rt.Dirs[ref(owner)], cliArgs))
 		if err != nil {
-			return nil, phaseAError(p, owner, key, err)
+			return nil, nil, phaseAError(p, owner, key, err)
 		}
 		merged[key] = rendered
 	}
-	return merged, nil
+
+	namespaces := make([]string, 0, len(rt.Includes))
+	for ns := range rt.Includes {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+	includes := make(map[string]map[string]string, len(namespaces))
+	for _, ns := range namespaces {
+		t := rt.Includes[ns].Type
+		scoped := t.Defaults()
+		entry := p.Manifest.Includes[ns]
+		overrides := make([]string, 0, len(entry.Params))
+		for key := range entry.Params {
+			overrides = append(overrides, key)
+		}
+		sort.Strings(overrides)
+		for _, key := range overrides {
+			if _, declared := t.Params[key]; !declared {
+				return nil, nil, fmt.Errorf("project %q include %q (type %s) sets param %q, which the type does not declare",
+					p.Manifest.Name, ns, ref(t), key)
+			}
+			rendered, err := projecttype.RenderTemplate(entry.Params[key], ComputedVars(absRoot, p.Dir, p.Manifest.Name, rt.Dirs[ref(t)], cliArgs))
+			if err != nil {
+				return nil, nil, phaseAError(p, t, key, err)
+			}
+			scoped[key] = rendered
+		}
+		includes[ns] = scoped
+	}
+	return merged, includes, nil
 }
 
 // Build computes the transitive prerequisite closure of roots and returns it
@@ -232,6 +294,7 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 
 	resolved := map[string]*Resolved{}
 	params := map[string]map[string]string{}
+	includeParams := map[string]map[string]map[string]string{}
 
 	resolve := func(name string) (*Resolved, error) {
 		if rt, ok := resolved[name]; ok {
@@ -246,11 +309,12 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 			return nil, err
 		}
 		resolved[name] = rt
-		merged, err := ResolveParams(absRoot, p, rt, cliArgs)
+		merged, includes, err := ResolveParams(absRoot, p, rt, cliArgs)
 		if err != nil {
 			return nil, err
 		}
 		params[name] = merged
+		includeParams[name] = includes
 		return rt, nil
 	}
 
@@ -300,10 +364,11 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 	}
 
 	plan := &Plan{
-		resolved: resolved,
-		dirs:     map[string]string{},
-		projects: byName,
-		params:   params,
+		resolved:      resolved,
+		dirs:          map[string]string{},
+		projects:      byName,
+		params:        params,
+		includeParams: includeParams,
 	}
 	const (
 		white = iota // unvisited
@@ -451,7 +516,10 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 // then the computed SMITH_REPO_ROOT / SMITH_PROJECT / SMITH_TARGET /
 // SMITH_TYPE_DIR (the OWNING type's installed dir), plus SMITH_ENV when an
 // environment is selected (appended last, so nothing can shadow them). A
-// header line per node is written to out before its steps.
+// header line per node is written to out before its steps. Namespaced
+// (include-owned) targets render and run in their include's scope instead:
+// its own merged params, its own environment layers (included type, then
+// the include entry's overrides), its own working_dir.
 func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Writer) error {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
@@ -471,6 +539,11 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 			dir = filepath.Join(absRoot, filepath.FromSlash(p.dirs[n.Project]))
 		}
 		params := p.params[n.Project]
+		// A namespaced target renders against its owning include's param
+		// scope, never the main types'.
+		if ns := rt.IncludeNamespace(n.Target); ns != "" {
+			params = p.includeParams[n.Project][ns]
+		}
 		// Phase B: steps and environment values render against the merged
 		// params PLUS the reserved computed vars (computed wins on the
 		// (impossible) collision, by construction). SMITH_TYPE_DIR is the
@@ -511,13 +584,18 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 }
 
 // stepEnv builds the environment for one node: os.Environ() first, then the
-// cached dotenv layers (repo, then project — see PrepareDotenv), then each
-// type's environment in declaration order (keys are disjoint by composition),
-// then the rendered manifest environment, then the computed SMITH_* variables
-// (appended last so they win), plus SMITH_ENV when an environment is
-// selected. SMITH_PROJECT_DIR is template-only and deliberately NOT exported
-// here; SMITH_TYPE_DIR IS — a step shells out to $SMITH_TYPE_DIR/scripts/...
-// and should not have to template it; it is the OWNING type's dir for this
+// cached dotenv layers (repo, then project — see PrepareDotenv), then the
+// type layers, then the rendered manifest environment, then the computed
+// SMITH_* variables (appended last so they win), plus SMITH_ENV when an
+// environment is selected. The type layers depend on ownership: a main
+// target gets each main type's environment in declaration order (keys are
+// disjoint by composition); a namespaced target gets ONLY its owning
+// include's type environment followed by the include entry's environment —
+// main-type environments never leak into an include's scope, nor the
+// reverse. The manifest environment is project-wide and applies to both.
+// SMITH_PROJECT_DIR is template-only and deliberately NOT exported here;
+// SMITH_TYPE_DIR IS — a step shells out to $SMITH_TYPE_DIR/scripts/... and
+// should not have to template it; it is the OWNING type's dir for this
 // target. SMITH_CLI_ARGS is exported too AND is a template var (unlike
 // SMITH_TARGET/SMITH_ENV, which are subprocess-env-only): always present,
 // "" when no "--" passthrough was given.
@@ -542,9 +620,18 @@ func (p *Plan) stepEnv(n Node, rt *Resolved, t *projecttype.ProjectType, context
 		}
 		return nil
 	}
-	for _, typ := range rt.Types {
-		if err := appendLayer(typ.Environment); err != nil {
-			return nil, fmt.Errorf("type %s environment: %w", ref(typ), err)
+	if ns := rt.IncludeNamespace(n.Target); ns != "" {
+		if err := appendLayer(rt.Includes[ns].Type.Environment); err != nil {
+			return nil, fmt.Errorf("include %q type %s environment: %w", ns, ref(rt.Includes[ns].Type), err)
+		}
+		if err := appendLayer(p.projects[n.Project].Manifest.Includes[ns].Environment); err != nil {
+			return nil, fmt.Errorf("include %q environment: %w", ns, err)
+		}
+	} else {
+		for _, typ := range rt.Types {
+			if err := appendLayer(typ.Environment); err != nil {
+				return nil, fmt.Errorf("type %s environment: %w", ref(typ), err)
+			}
 		}
 	}
 	if err := appendLayer(p.projects[n.Project].Manifest.Environment); err != nil {

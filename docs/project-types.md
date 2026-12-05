@@ -117,6 +117,13 @@ types claiming the same target, parameter key, or environment key, or
 disagreement on `working_dir`. Flavors exist so alternatives never have to
 share a project.
 
+The newer and preferred way to combine types is the manifest's
+[`include:`](smith-yml.md#type-includes) key: the attached type's targets
+are namespaced (`changelog.build`), so collision is impossible and each
+type runs in its own parameter and environment scope. As a type author you
+do nothing special — a type is includable as-is, and its internal
+`depends_on` wiring prefixes along with its targets.
+
 ## Scripts and help pages
 
 A type directory may ship more than the JSON file:

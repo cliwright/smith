@@ -60,6 +60,33 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "includes: sugar and explicit forms",
+			path: "testdata/smith-include.yml",
+			check: func(t *testing.T, m *Manifest) {
+				t.Helper()
+				if len(m.Includes) != 2 {
+					t.Fatalf("len(Includes) = %d, want 2", len(m.Includes))
+				}
+				sugar := m.Includes["changelog"]
+				if got := sugar.Type.String(); got != "changelog/git-cliff/repo@1" {
+					t.Errorf("sugar include ref = %q", got)
+				}
+				if len(sugar.Params) != 0 || len(sugar.Environment) != 0 {
+					t.Errorf("sugar include = %+v, want no params/environment", sugar)
+				}
+				explicit := m.Includes["docs"]
+				if got := explicit.Type.String(); got != "docs/zensical/site@1" {
+					t.Errorf("explicit include ref = %q", got)
+				}
+				if got := explicit.Params["site_dir"]; got != "docs" {
+					t.Errorf("include params = %v", explicit.Params)
+				}
+				if got := explicit.Environment["ZENSICAL_ENV"]; got != "prod" {
+					t.Errorf("include environment = %v", explicit.Environment)
+				}
+			},
+		},
+		{
 			name: "dotted target names in explicit depends_on",
 			path: "testdata/smith-dotted.yml",
 			check: func(t *testing.T, m *Manifest) {
@@ -133,6 +160,36 @@ func TestRepoDependencyRoundTrip(t *testing.T) {
 	}
 }
 
+// TestIncludeRoundTrip: includes load and marshal back in their own forms —
+// the sugar ref string when the entry carries no params/environment, the
+// explicit mapping otherwise.
+func TestIncludeRoundTrip(t *testing.T) {
+	m, err := Load("testdata/smith-include.yml")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	data, err := Marshal(m)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if !strings.Contains(string(data), "changelog: changelog/git-cliff/repo@1") {
+		t.Errorf("marshaled =\n%s\nwant the sugar scalar form for the override-free include", data)
+	}
+	if !strings.Contains(string(data), "type: docs/zensical/site@1") {
+		t.Errorf("marshaled =\n%s\nwant the explicit mapping form for the include with overrides", data)
+	}
+	var back Manifest
+	if err := yaml.Unmarshal(data, &back); err != nil {
+		t.Fatalf("re-parse: %v", err)
+	}
+	if got := back.Includes["changelog"].Type.String(); got != "changelog/git-cliff/repo@1" {
+		t.Errorf("round-tripped sugar ref = %q", got)
+	}
+	if got := back.Includes["docs"].Params["site_dir"]; got != "docs" {
+		t.Errorf("round-tripped include params = %v", back.Includes["docs"].Params)
+	}
+}
+
 func TestLoadRejectsInvalidDocs(t *testing.T) {
 	valid := "version: 1\nname: demo\ntype: python/astral/lib@1\n"
 	tests := []struct {
@@ -194,6 +251,31 @@ func TestLoadRejectsInvalidDocs(t *testing.T) {
 			name: "type array must not repeat a ref",
 			yaml: "version: 1\nname: demo\ntype: [python/astral/lib@1, python/astral/lib@1]\n",
 			want: "type",
+		},
+		{
+			name: "include namespace must be one lowercase segment",
+			yaml: valid + "include:\n  Change.Log: changelog/git-cliff/repo@1\n",
+			want: "include",
+		},
+		{
+			name: "include ref must be a full type ref",
+			yaml: valid + "include:\n  changelog: git-cliff/repo@1\n",
+			want: "include",
+		},
+		{
+			name: "explicit include with unknown key",
+			yaml: valid + "include:\n  changelog:\n    type: changelog/git-cliff/repo@1\n    bogus: x\n",
+			want: "bogus",
+		},
+		{
+			name: "explicit include without a type",
+			yaml: valid + "include:\n  changelog:\n    params: {a: b}\n",
+			want: "include",
+		},
+		{
+			name: "include param value must be a string",
+			yaml: valid + "include:\n  changelog:\n    type: changelog/git-cliff/repo@1\n    params:\n      a: [b]\n",
+			want: "params",
 		},
 	}
 	for _, tt := range tests {

@@ -48,9 +48,11 @@ A type is a versioned bundle of targets, named `language/flavor/kind`:
 - `kind` — what the project is: `lib`, `service`, `image`, `module`, …
 
 `python/astral/lib@1` reads as "a Python library built with the Astral
-toolchain, version 1." Types compose a project from several types when
-their targets are disjoint; alternatives (bake vs. compose) stay separate
-flavors. See [Project types](project-types.md).
+toolchain, version 1." A project has one main type and may attach further
+capability types with the manifest's `include:` key — the attached type's
+targets arrive namespaced (`changelog.build`), scoped to their own params
+and environment. Alternatives (bake vs. compose) stay separate flavors.
+See [Project types](project-types.md).
 
 ## Targets
 

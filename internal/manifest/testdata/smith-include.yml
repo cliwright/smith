@@ -1,0 +1,11 @@
+version: 1
+name: payments
+type: python/astral/tool@1
+include:
+  changelog: changelog/git-cliff/repo@1
+  docs:
+    type: docs/zensical/site@1
+    params:
+      site_dir: docs
+    environment:
+      ZENSICAL_ENV: prod

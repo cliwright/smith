@@ -245,7 +245,7 @@ func (rc *repoContext) showService(cmd *cobra.Command, svc *service.Service) err
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%s (%s)\n", c.Project, p.Manifest.Types.String())
+		fmt.Fprintf(out, "%s (%s)\n", c.Project, allManifestRefs(p.Manifest).String())
 		impl := componentTargetsDisplay(rt, c)
 		if len(impl) == 0 {
 			fmt.Fprintln(out, "  targets: (none — participates via dependencies only)")

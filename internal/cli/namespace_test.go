@@ -50,12 +50,22 @@ func useFakeExec(t *testing.T, f *fakeExec) {
 }
 
 type manifestSpec struct {
-	name   string
-	typ    string   // single type ref, written as the sugar scalar form
-	types  []string // several type refs, written as the array form (overrides typ when set)
-	deps   []manifest.Dependency
-	dotenv bool // opt the project into dotenv loading (smith.yml dotenv: true)
+	name     string
+	typ      string   // single type ref, written as the sugar scalar form
+	types    []string // several type refs, written as the array form (overrides typ when set)
+	deps     []manifest.Dependency
+	dotenv   bool // opt the project into dotenv loading (smith.yml dotenv: true)
+	params   map[string]string
+	includes map[string]includeSpec // namespace → attached capability type
+}
+
+// includeSpec is one fixture include entry: the type ref plus scoped
+// params/environment overrides (the sugar form renders when both are
+// empty).
+type includeSpec struct {
+	ref    string
 	params map[string]string
+	env    map[string]string
 }
 
 type typeSpec struct {
@@ -219,12 +229,19 @@ func targetsFromSteps(steps map[string][]string, descs map[string]string) map[st
 }
 
 // refs lists every type ref the spec declares: the array form when set, the
-// scalar ref otherwise.
+// scalar ref otherwise, plus every include ref (sorted by namespace for
+// determinism).
 func (s manifestSpec) refs() []string {
+	var refs []string
 	if len(s.types) > 0 {
-		return s.types
+		refs = s.types
+	} else {
+		refs = []string{s.typ}
 	}
-	return []string{s.typ}
+	for _, ns := range sortedKeys(s.includes) {
+		refs = append(refs, s.includes[ns].ref)
+	}
+	return refs
 }
 
 func renderManifest(spec manifestSpec) string {
@@ -245,6 +262,29 @@ func renderManifest(spec manifestSpec) string {
 		b.WriteString("params:\n")
 		for _, key := range sortedStringKeys(spec.params) {
 			fmt.Fprintf(&b, "  %s: %q\n", key, spec.params[key])
+		}
+	}
+	if len(spec.includes) > 0 {
+		b.WriteString("include:\n")
+		for _, ns := range sortedKeys(spec.includes) {
+			in := spec.includes[ns]
+			if len(in.params) == 0 && len(in.env) == 0 {
+				fmt.Fprintf(&b, "  %s: %s\n", ns, in.ref)
+				continue
+			}
+			fmt.Fprintf(&b, "  %s:\n    type: %s\n", ns, in.ref)
+			if len(in.params) > 0 {
+				b.WriteString("    params:\n")
+				for _, key := range sortedStringKeys(in.params) {
+					fmt.Fprintf(&b, "      %s: %q\n", key, in.params[key])
+				}
+			}
+			if len(in.env) > 0 {
+				b.WriteString("    environment:\n")
+				for _, key := range sortedStringKeys(in.env) {
+					fmt.Fprintf(&b, "      %s: %q\n", key, in.env[key])
+				}
+			}
 		}
 	}
 	if len(spec.deps) > 0 {

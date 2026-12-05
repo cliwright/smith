@@ -978,6 +978,50 @@ func TestSyncFetchesMultiTypeManifestRefs(t *testing.T) {
 	}
 }
 
+// TestSyncFetchesIncludeRefs: a manifest's include refs join the fetch set
+// exactly like main type refs — pinned in the lock, installed under
+// .smith/types.
+func TestSyncFetchesIncludeRefs(t *testing.T) {
+	const cliffTypeContent = `{"name":"mock/git-cliff/repo","version":1,"description":"changelog","tools":["sh"],"targets":{"build":["git-cliff"]}}`
+	f := newFakeRegistries(t)
+	f.serveType(t, "cliwright/types", "python/astral/lib", 1, testTypeContent)
+	f.serveType(t, "cliwright/types", "mock/git-cliff/repo", 1, cliffTypeContent)
+	useFakeRegistries(t, f)
+
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, testRegs, nil)
+	alpha := filepath.Join(repo, "libs", "alpha")
+	if err := os.MkdirAll(alpha, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	withInclude := "version: 1\nname: alpha\ntype: python/astral/lib@1\ninclude:\n  changelog: mock/git-cliff/repo@1\n"
+	if err := os.WriteFile(filepath.Join(alpha, "smith.yml"), []byte(withInclude), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	out, err := run(t, "sync")
+	if err != nil {
+		t.Fatalf("sync: %v\noutput:\n%s", err, out)
+	}
+
+	lk, err := lock.Load(lockPathIn(repo))
+	if err != nil {
+		t.Fatalf("lock.Load: %v", err)
+	}
+	for _, ref := range []string{"python/astral/lib@1", "mock/git-cliff/repo@1"} {
+		if _, ok := lk.Types[ref]; !ok {
+			t.Errorf("lock missing pin for %s", ref)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".smith", "types", "mock", "git-cliff", "repo@v1", "project-type.json")); err != nil {
+		t.Errorf("installed include type missing: %v", err)
+	}
+	if !strings.Contains(out, "mock/git-cliff/repo@1: fetched from cliwright") {
+		t.Errorf("sync output missing the include ref's fetch line:\n%s", out)
+	}
+}
+
 // TestSyncAutoTrustsLocalSource: an ingot fetched from a local path
 // registry is trusted at install time — the marker is written against the
 // lock pin and the fenced .gitignore block keeps it per-user.

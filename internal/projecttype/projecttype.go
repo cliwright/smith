@@ -227,6 +227,31 @@ func Compose(types []*ProjectType) (byTarget, byParam map[string]*ProjectType, e
 	return byTarget, byParam, nil
 }
 
+// Prefixed returns a copy of t with every target name and every depends_on
+// key and referenced target namespaced as <ns>.<target> — the shape a type
+// takes when a manifest includes it under a namespace. Params, environment,
+// tools, working_dir, and the type's identity are copied unchanged: an
+// included type renders and runs in its own scope, only its target names
+// move. The input is not modified.
+func Prefixed(t *ProjectType, ns string) *ProjectType {
+	out := *t
+	out.Targets = make(map[string]Target, len(t.Targets))
+	for name, target := range t.Targets {
+		out.Targets[ns+"."+name] = target
+	}
+	if t.DependsOn != nil {
+		out.DependsOn = make(map[string][]string, len(t.DependsOn))
+		for target, deps := range t.DependsOn {
+			prefixed := make([]string, len(deps))
+			for i, dep := range deps {
+				prefixed[i] = ns + "." + dep
+			}
+			out.DependsOn[ns+"."+target] = prefixed
+		}
+	}
+	return &out
+}
+
 // normalizedWorkingDir applies the type-defaulting rule to a working_dir
 // value for comparison.
 func normalizedWorkingDir(t *ProjectType) WorkingDir {

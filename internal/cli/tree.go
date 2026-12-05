@@ -169,12 +169,13 @@ func renderChildren(w io.Writer, parent *treeNode, prefix string) {
 }
 
 // annotation renders a project's parenthesized type annotation — every
-// declared type ref, comma-joined (one ref renders exactly as before) — with
-// a sorted, deduplicated "-> a, b" dependency suffix inside the parens when
-// the project has dependencies. The annotation uses the ASCII arrow; the
-// --show-deps footer keeps its own arrow.
+// declared type ref, comma-joined, main types first then includes (one ref
+// renders exactly as before) — with a sorted, deduplicated "-> a, b"
+// dependency suffix inside the parens when the project has dependencies.
+// The annotation uses the ASCII arrow; the --show-deps footer keeps its own
+// arrow.
 func annotation(m *manifest.Manifest) string {
-	inner := m.Types.String()
+	inner := allManifestRefs(m).String()
 	if deps := depNames(m); len(deps) > 0 {
 		inner += " -> " + strings.Join(deps, ", ")
 	}

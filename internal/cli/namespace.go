@@ -136,7 +136,11 @@ func (rc *repoContext) lock() (*lock.Lock, error) {
 // unpinned, or drifted types are hard errors pointing at smith sync; the
 // refs must compose (disjoint targets/params/environment, agreeing
 // working_dir, depends_on staying within each type) — a conflict is a hard
-// error naming the project and the types.
+// error naming the project and the types. Manifest includes resolve the
+// same way (lock pin, installed verification) into namespaced copies: every
+// target of an included type is registered as <namespace>.<target>, and a
+// namespace colliding with a main type's dotted target prefix is a hard
+// error.
 func (rc *repoContext) typeFor(p discovery.Project) (*targetrun.Resolved, error) {
 	if rt, ok := rc.types[p.Manifest.Name]; ok {
 		return rt, nil
@@ -145,22 +149,29 @@ func (rc *repoContext) typeFor(p discovery.Project) (*targetrun.Resolved, error)
 	if err != nil {
 		return nil, err
 	}
-	rt := &targetrun.Resolved{Dirs: map[string]string{}}
-	for _, ref := range p.Manifest.Types {
+	loadType := func(ref typeref.TypeRef) (*projecttype.ProjectType, string, error) {
 		pin, ok := lk.Types[ref.String()]
 		if !ok {
-			return nil, fmt.Errorf("type %s is not pinned in %s; run smith sync", ref, filepath.Join(cacheDirName, lockJSONName))
+			return nil, "", fmt.Errorf("type %s is not pinned in %s; run smith sync", ref, filepath.Join(cacheDirName, lockJSONName))
 		}
 		dir := rc.installedPath(ref)
 		if _, err := os.Stat(dir); err != nil {
-			return nil, fmt.Errorf("installed type %s is missing (%s); run smith sync", ref, dir)
+			return nil, "", fmt.Errorf("installed type %s is missing (%s); run smith sync", ref, dir)
 		}
 		if err := ingot.VerifyInstalled(dir, pin.Hash); err != nil {
-			return nil, fmt.Errorf("type %s: %w", ref, err)
+			return nil, "", fmt.Errorf("type %s: %w", ref, err)
 		}
 		pt, err := projecttype.Load(filepath.Join(dir, "project-type.json"))
 		if err != nil {
-			return nil, fmt.Errorf("installed type %s: %w", ref, err)
+			return nil, "", fmt.Errorf("installed type %s: %w", ref, err)
+		}
+		return pt, dir, nil
+	}
+	rt := &targetrun.Resolved{Dirs: map[string]string{}}
+	for _, ref := range p.Manifest.Types {
+		pt, dir, err := loadType(ref)
+		if err != nil {
+			return nil, err
 		}
 		rt.Types = append(rt.Types, pt)
 		rt.Dirs[ref.String()] = dir
@@ -170,6 +181,34 @@ func (rc *repoContext) typeFor(p discovery.Project) (*targetrun.Resolved, error)
 		return nil, fmt.Errorf("project %q: %w", p.Manifest.Name, err)
 	}
 	rt.ByTarget, rt.ByParam = byTarget, byParam
+
+	namespaces := make([]string, 0, len(p.Manifest.Includes))
+	for ns := range p.Manifest.Includes {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+	for _, ns := range namespaces {
+		for target := range rt.ByTarget {
+			if strings.HasPrefix(target, ns+".") {
+				return nil, fmt.Errorf("project %q: include namespace %q collides with target %q declared by the main type(s); include namespaces are reserved prefixes",
+					p.Manifest.Name, ns, target)
+			}
+		}
+		ref := p.Manifest.Includes[ns].Type
+		pt, dir, err := loadType(ref)
+		if err != nil {
+			return nil, err
+		}
+		prefixed := projecttype.Prefixed(pt, ns)
+		for target := range prefixed.Targets {
+			rt.ByTarget[target] = prefixed
+		}
+		if rt.Includes == nil {
+			rt.Includes = map[string]*targetrun.Include{}
+		}
+		rt.Includes[ns] = &targetrun.Include{Type: prefixed}
+		rt.Dirs[ref.String()] = dir
+	}
 	rc.types[p.Manifest.Name] = rt
 	return rt, nil
 }
@@ -660,7 +699,9 @@ func unknownProjectError(ns, name string, nsProjects []discovery.Project) error 
 // to a common column and described targets read "name -- description". A
 // single-type project lists flat; a multi-type project groups targets under
 // per-type "name@version" headings (blank-line separated), the padding rule
-// applied per section.
+// applied per section. Includes append one group per namespace — heading
+// "<namespace> (name@version)", targets carrying their <namespace>.<target>
+// names — after the main groups.
 func (rc *repoContext) listTargets(cmd *cobra.Command, p discovery.Project) error {
 	rt, err := rc.typeFor(p)
 	if err != nil {
@@ -683,16 +724,28 @@ func (rc *repoContext) listTargets(cmd *cobra.Command, p discovery.Project) erro
 			}
 		}
 	}
+	groups := 0
 	if len(rt.Types) == 1 {
 		listTypeTargets(rt.Types[0])
-		return nil
+		groups++
+	} else {
+		for _, t := range rt.Types {
+			if groups > 0 {
+				fmt.Fprintln(out)
+			}
+			fmt.Fprintf(out, "%s@%d\n\n", t.Name, t.Version)
+			listTypeTargets(t)
+			groups++
+		}
 	}
-	for i, t := range rt.Types {
-		if i > 0 {
+	for _, ns := range sortedKeys(rt.Includes) {
+		if groups > 0 {
 			fmt.Fprintln(out)
 		}
-		fmt.Fprintf(out, "%s@%d\n\n", t.Name, t.Version)
+		t := rt.Includes[ns].Type
+		fmt.Fprintf(out, "%s (%s@%d)\n\n", ns, t.Name, t.Version)
 		listTypeTargets(t)
+		groups++
 	}
 	return nil
 }

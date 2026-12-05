@@ -299,11 +299,14 @@ func resolveRefs(repoRoot string, cfg *config.RepoConfig, args []string) ([]type
 			return nil, err
 		}
 		for _, p := range projects {
-			// Every ref a manifest lists joins the fetch set; a ref that
-			// failed to parse already failed discovery with the smith.yml
-			// path attached.
+			// Every ref a manifest lists joins the fetch set — main types
+			// and includes alike; a ref that failed to parse already failed
+			// discovery with the smith.yml path attached.
 			for _, ref := range p.Manifest.Types {
 				add(ref)
+			}
+			for _, include := range p.Manifest.Includes {
+				add(include.Type)
 			}
 		}
 		// Attachments (repo-level targets) join the fetch set; their custody

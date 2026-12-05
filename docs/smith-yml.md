@@ -26,7 +26,8 @@ environment:
 |---|---|---|
 | `version` | yes | Must be `1`. |
 | `name` | yes | The project name. Unique across the repo. Matches `^[a-z][a-z0-9-]*$`. |
-| `type` | yes | One type ref (`python/astral/lib@1`) or a list of refs for a multi-type project. |
+| `type` | yes | One type ref (`python/astral/lib@1`) or a list of refs for a multi-type project (deprecated — prefer `include`). |
+| `include` | no | Attached capability types under namespaces; targets become `<namespace>.<target>`. See [Type includes](#type-includes). |
 | `depends_on` | no | Projects that must build before this one. Sugar string or explicit mapping (below). |
 | `params` | no | Values for the type's parameters. Keys must exist on the type. |
 | `environment` | no | Extra environment variables for this project's steps. Values are templates. |
@@ -129,6 +130,52 @@ type:
 `SMITH_TYPE_DIR` then points at the owning type's installed directory for
 whatever target is running. Smith writes a one-element list back as the
 plain string form.
+
+> **Deprecated.** The list form keeps working, but new projects should use
+> one main `type` plus `include:` — includes say what a project *has*
+> without the disjointness negotiation, and they cannot collide by
+> construction.
+
+## Type includes
+
+`include` attaches a capability type to the project under a namespace.
+Every target of the included type becomes reachable as
+`<namespace>.<target>`:
+
+```yaml
+type: python/astral/tool@1
+include:
+  changelog: changelog/git-cliff/repo@1   # sugar form
+  docs:                                   # explicit form
+    type: docs/zensical/site@1
+    params: { site_dir: docs }            # overrides for this include only
+    environment: { ZENSICAL_ENV: prod }   # extra vars for this include only
+```
+
+`smith myproj changelog.build` runs the changelog type's `build`;
+`smith myproj changelog.build help` shows its help. If the included type
+wires its own `depends_on` (`release` ← `build`), the wiring prefixes
+along: `smith myproj changelog.release` runs `changelog.build` first.
+
+An include runs in its **own scope**: its targets render against its own
+params (overridden inside the include entry, never the top-level `params:`
+block) and execute with its own environment layers — the main type's
+params and variables never leak in, nor the reverse, so both types may
+declare a param named `version` without conflict. Each included type's own
+`working_dir` governs its namespaced targets, and the manifest's top-level
+`environment` and `working_dir` stay project-wide.
+
+The rules:
+
+- Includes are **manifest-only, depth 1** — an included type cannot itself
+  include anything. There is no transitive resolution to reason about.
+- A namespace is one lowercase segment (`changelog`, `docs`), and it must
+  not collide with a dotted target prefix the main type declares — that is
+  a hard error naming both.
+- Include refs are ordinary type refs: `smith sync` fetches them, the lock
+  pins them, and the trust gate vets them like any remote install.
+- Shared includes are distributed through templates: the template ships
+  the `include:` block pre-baked in the smith.yml it renders.
 
 ## What smith.yml will never do
 

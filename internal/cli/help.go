@@ -30,15 +30,17 @@ var lookPath = exec.LookPath
 
 // helpContext is everything needed to compose one help document: the
 // project, its custody-verified composed types, the absolute repo root, the
-// merged params a real run would use, and the invocation's "--" passthrough
-// ("" when absent). Per-type blocks bind SMITH_TYPE_DIR to that type's
-// installed dir (the owning type's dir is what a step would see).
+// merged params a real run would use (main scope plus one scope per
+// include), and the invocation's "--" passthrough ("" when absent).
+// Per-type blocks bind SMITH_TYPE_DIR to that type's installed dir (the
+// owning type's dir is what a step would see).
 type helpContext struct {
-	project  discovery.Project
-	resolved *targetrun.Resolved
-	absRoot  string
-	params   map[string]string // merged params (all types, disjoint by composition)
-	cliArgs  string
+	project       discovery.Project
+	resolved      *targetrun.Resolved
+	absRoot       string
+	params        map[string]string            // merged main-type params
+	includeParams map[string]map[string]string // namespace → merged include params
+	cliArgs       string
 }
 
 func (rc *repoContext) helpContext(p discovery.Project) (*helpContext, error) {
@@ -50,19 +52,25 @@ func (rc *repoContext) helpContext(p discovery.Project) (*helpContext, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolving repo root: %w", err)
 	}
-	params, err := targetrun.ResolveParams(absRoot, p, rt, rc.cliArgs)
+	params, includeParams, err := targetrun.ResolveParams(absRoot, p, rt, rc.cliArgs)
 	if err != nil {
 		return nil, err
 	}
-	return &helpContext{project: p, resolved: rt, absRoot: absRoot, params: params, cliArgs: rc.cliArgs}, nil
+	return &helpContext{project: p, resolved: rt, absRoot: absRoot, params: params, includeParams: includeParams, cliArgs: rc.cliArgs}, nil
 }
 
-// varsFor returns the rendering context of one type's block: the merged
-// params plus the computed vars (including the "--" passthrough) with
-// SMITH_TYPE_DIR bound to that type's installed dir.
+// varsFor returns the rendering context of one type's block in the main
+// scope: the merged main params plus the computed vars (including the "--"
+// passthrough) with SMITH_TYPE_DIR bound to that type's installed dir.
 func (hc *helpContext) varsFor(t *projecttype.ProjectType) map[string]string {
+	return hc.varsForScope(t, hc.params)
+}
+
+// varsForScope returns the rendering context of one type's block against
+// the given param scope (an include's scope for its own blocks).
+func (hc *helpContext) varsForScope(t *projecttype.ProjectType, params map[string]string) map[string]string {
 	vars := targetrun.ComputedVars(hc.absRoot, hc.project.Dir, hc.project.Manifest.Name, hc.resolved.Dirs[refOf(t)], hc.cliArgs)
-	for key, value := range hc.params {
+	for key, value := range params {
 		vars[key] = value
 	}
 	return vars
@@ -72,28 +80,48 @@ func (hc *helpContext) varsFor(t *projecttype.ProjectType) map[string]string {
 // generated block per type (identity, working_dir, tools, that type's params
 // in the vars table, that type's environment, then the type's
 // help/project.md — a note replaces the file when the type ships none),
-// blocks joined with "---". A single-type project renders exactly one block.
+// blocks joined with "---", then one block per include in its own param
+// scope. A single-type project without includes renders exactly one block.
 func (rc *repoContext) showTypeHelp(cmd *cobra.Command, p discovery.Project) error {
 	hc, err := rc.helpContext(p)
 	if err != nil {
 		return err
 	}
 	var doc bytes.Buffer
-	for i, t := range hc.resolved.Types {
-		if i > 0 {
+	blocks := 0
+	for _, t := range hc.resolved.Types {
+		if blocks > 0 {
 			doc.WriteString("\n---\n\n")
 		}
-		hc.writeTypeBlock(&doc, t)
+		hc.writeTypeBlock(&doc, t, hc.params, "")
+		blocks++
+	}
+	namespaces := make([]string, 0, len(hc.resolved.Includes))
+	for ns := range hc.resolved.Includes {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+	for _, ns := range namespaces {
+		if blocks > 0 {
+			doc.WriteString("\n---\n\n")
+		}
+		hc.writeTypeBlock(&doc, hc.resolved.Includes[ns].Type, hc.includeParams[ns], ns)
+		blocks++
 	}
 	return displayMarkdown(cmd, doc.String())
 }
 
-// writeTypeBlock renders one type's generated summary and appends its
-// help/project.md.
-func (hc *helpContext) writeTypeBlock(doc *bytes.Buffer, t *projecttype.ProjectType) {
+// writeTypeBlock renders one type's generated summary against the given
+// param scope and appends its help/project.md. ns is the include namespace
+// for include blocks ("" for main-type blocks) — the header names it.
+func (hc *helpContext) writeTypeBlock(doc *bytes.Buffer, t *projecttype.ProjectType, params map[string]string, ns string) {
 	p := hc.project
-	vars := hc.varsFor(t)
-	fmt.Fprintf(doc, "# %s (type %s@%d)\n\n", p.Manifest.Name, t.Name, t.Version)
+	vars := hc.varsForScope(t, params)
+	if ns != "" {
+		fmt.Fprintf(doc, "# %s (include %s: %s@%d)\n\n", p.Manifest.Name, ns, t.Name, t.Version)
+	} else {
+		fmt.Fprintf(doc, "# %s (type %s@%d)\n\n", p.Manifest.Name, t.Name, t.Version)
+	}
 	if t.Description != "" {
 		fmt.Fprintf(doc, "%s\n\n", t.Description)
 	}
@@ -144,11 +172,17 @@ func (rc *repoContext) showTargetHelp(cmd *cobra.Command, p discovery.Project, t
 			p.Manifest.Name, rt.TypeLabel(), targetName, strings.Join(sortedKeys(rt.ByTarget), ", "))
 	}
 	target := owner.Targets[targetName]
+	ns := rt.IncludeNamespace(targetName)
 	vars := hc.varsFor(owner)
+	if ns != "" {
+		vars = hc.varsForScope(owner, hc.includeParams[ns])
+	}
 
 	var doc bytes.Buffer
 	fmt.Fprintf(&doc, "# %s:%s", p.Manifest.Name, targetName)
-	if len(rt.Types) > 1 {
+	if ns != "" {
+		fmt.Fprintf(&doc, " (include %s: %s@%d)", ns, owner.Name, owner.Version)
+	} else if len(rt.Types) > 1 {
 		fmt.Fprintf(&doc, " (type %s@%d)", owner.Name, owner.Version)
 	}
 	doc.WriteString("\n\n")
@@ -187,7 +221,13 @@ func (rc *repoContext) showTargetHelp(cmd *cobra.Command, p discovery.Project, t
 	}
 
 	doc.WriteString("\n---\n\n")
-	doc.WriteString(helpFile(rt.Dirs[refOf(owner)], targetName))
+	// The type ships help/<target>.md under its OWN (unprefixed) target
+	// name; strip the include namespace for the lookup.
+	helpName := targetName
+	if ns != "" {
+		helpName = strings.TrimPrefix(targetName, ns+".")
+	}
+	doc.WriteString(helpFile(rt.Dirs[refOf(owner)], helpName))
 	return displayMarkdown(cmd, doc.String())
 }
 

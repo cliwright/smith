@@ -110,12 +110,17 @@ func runDoctor(cmd *cobra.Command) error {
 	collect := func(label string, p discovery.Project) {
 		rt, err := rc.typeFor(p)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("cannot check tools for %s (%s): run smith sync", label, refsLabel(p.Manifest.Types)))
+			warnings = append(warnings, fmt.Sprintf("cannot check tools for %s (%s): run smith sync", label, refsLabel(allManifestRefs(p.Manifest))))
 			return
 		}
 		trustNotes(sortedKeys(rt.Dirs), label)
 		for _, t := range rt.Types {
 			for _, tool := range t.Tools {
+				addNeeder(needers, tool, label)
+			}
+		}
+		for _, ns := range sortedKeys(rt.Includes) {
+			for _, tool := range rt.Includes[ns].Type.Tools {
 				addNeeder(needers, tool, label)
 			}
 		}
@@ -144,6 +149,23 @@ func refsLabel(refs manifest.TypeRefs) string {
 		return "type " + refs.String()
 	}
 	return "types " + refs.String()
+}
+
+// allManifestRefs returns every type ref a manifest names — main types plus
+// includes, sorted with main types first — for messages that must name the
+// full set (an unloadable include is otherwise invisible).
+func allManifestRefs(m *manifest.Manifest) manifest.TypeRefs {
+	refs := make(manifest.TypeRefs, 0, len(m.Types)+len(m.Includes))
+	refs = append(refs, m.Types...)
+	namespaces := make([]string, 0, len(m.Includes))
+	for ns := range m.Includes {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+	for _, ns := range namespaces {
+		refs = append(refs, m.Includes[ns].Type)
+	}
+	return refs
 }
 
 // toolNeeder is one consumer of a tool: a project name, "repo", or
