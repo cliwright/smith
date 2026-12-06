@@ -8,9 +8,12 @@
 // Transport is deliberately minimal: a registry source of the form
 // {git: "https://github.com/<org>/<repo>"} maps to the raw-content base
 // https://raw.githubusercontent.com/<org>/<repo>/main, and each type costs
-// exactly two GETs — <type>/v<N>/<name>@v<N>.ingot and its checked-in
+// exactly two GETs — <type>/<flat-name>@v<N>.ingot and its checked-in
 // .sha256 sidecar, which hashes the whole artifact. A {path: "<dir>"} source
-// instead reads the same two files from <dir>/<type>/v<N>/ on disk. The
+// instead reads the same two files from <dir>/<type>/ on disk. A registry
+// tree holds the type's CURRENT source (the version lives in
+// project-type.json only); artifacts accumulate versioned on the type
+// directory's shelf, so old versions stay fetchable. The
 // ingot is the packed form of the type directory (project-type.json plus
 // scripts/ and help/); there is no git clone, no GitHub API, no commit-SHA
 // pinning, and no catalog listing: main-is-truth, and a type is immutable by
@@ -63,7 +66,7 @@ type FetchedType struct {
 // body is a hard error (it also catches a push landing between the two GETs).
 func Fetch(ctx context.Context, client *http.Client, base string, ref typeref.TypeRef) (*FetchedType, error) {
 	ingotName := ingot.FileName(ref.Name, ref.Version)
-	dir := fmt.Sprintf("%s/v%d/%s", ref.Name, ref.Version, ingotName)
+	dir := fmt.Sprintf("%s/%s", ref.Name, ingotName)
 	content, err := get(ctx, client, base+"/"+dir)
 	if err != nil {
 		return nil, fmt.Errorf("type %s: %w", ref, err)
@@ -84,14 +87,14 @@ func Fetch(ctx context.Context, client *http.Client, base string, ref typeref.Ty
 }
 
 // FetchLocal reads and verifies one type version from a local registry
-// tree — the same two artifacts Fetch downloads, read from
-// <root>/<type>/v<N>/ on disk (the layout `smith smelt` writes). A missing
+// tree — the same two artifacts Fetch downloads, read from the shelf at
+// <root>/<type>/ on disk (the layout `smith smelt` writes). A missing
 // artifact or sidecar yields an ErrNotFound wrap, mirroring the HTTP 404
 // path so callers fall through to the next registry in priority order; a
 // sidecar that does not match the artifact is a hard error.
 func FetchLocal(root string, ref typeref.TypeRef) (*FetchedType, error) {
 	ingotName := ingot.FileName(ref.Name, ref.Version)
-	artifact := filepath.Join(root, filepath.FromSlash(ref.Name), fmt.Sprintf("v%d", ref.Version), ingotName)
+	artifact := filepath.Join(root, filepath.FromSlash(ref.Name), ingotName)
 	content, err := os.ReadFile(artifact)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

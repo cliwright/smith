@@ -35,7 +35,8 @@ Edit `project-type.json`. Keep these rules in mind; Smith enforces all of
 them at load, and `smelt` enforces the position rules:
 
 - `name` must equal the last three path segments
-  (`python/acme/lib`), and `version` must equal the `v<N>` directory.
+  (`python/acme/lib`). The version lives in this file only — bump
+  `version` here to publish a new release; there is no version directory.
 - `tools` must list every executable your steps call. This is the BYOT
   contract; `smith doctor` checks it.
 - Every parameter needs a `default`. Params are string-only and lowercase,
@@ -78,28 +79,31 @@ GitHub.
 ## 4. Pack with `smelt`
 
 ```sh
-smith smelt --path types/python/acme/lib/v1
+smith smelt --type python/acme/lib    # run from the types/ root; or --all
 ```
 
-`smelt` checks the registry invariants (directory name ↔ file name,
-`v<N>` ↔ `"version"`), packs the directory into
-`python-acme-lib@v1.ingot` (everything except sidecars and old artifacts),
-and writes the `.sha256` sidecar. Re-run it any time; it overwrites.
+`smelt` checks the registry invariant (directory path ↔ file name), packs
+the directory into `python-acme-lib@v1.ingot` (everything except sidecars,
+metadata capsules, and old artifacts), and writes the `.sha256` sidecar and
+the `.metadata.json` capsule next to it — the type directory doubles as the
+artifact shelf, and old versions' artifacts stay put. Re-run it any time;
+it overwrites the current version's artifacts.
 
 ## 5. Publish
 
-Copy the version directory — `project-type.json`, its sidecar, the ingot,
-its sidecar — into your registry repo, commit, push. That is the whole
+Copy the type directory — `project-type.json`, the ingot, its sidecar, the
+metadata capsule — into your registry repo, commit, push. That is the whole
 release. Consumers pick the type up with `smith sync`; the lock pins the
 hash the first time it installs.
 
-Published versions do not change. Fix a bug by copying the tree to `v2`,
-bumping `"version": 2`, and smelting again. Consumers upgrade by editing
+Published versions do not change. Fix a bug by bumping `"version": 2` in
+the same `project-type.json` and smelting again — the v1 ingot stays on the
+shelf for consumers who still pin it. Consumers upgrade by editing
 their `smith.yml` refs when they are ready — the old version keeps working
 for everyone else.
 
 ## Iterate
 
-The loop is short: edit, `smelt --path …`, `smith sync` in the consumer,
-run. When the type is stable, move the version directory to the shared
+The loop is short: edit, `smith smelt --type …`, `smith sync` in the consumer,
+run. When the type is stable, move the type directory to the shared
 registry repo and delete the local one.

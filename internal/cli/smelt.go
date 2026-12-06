@@ -3,9 +3,10 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,79 +21,177 @@ import (
 func newSmeltCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "smelt",
-		Short: "Pack a type directory into its ingot and sidecar",
-		Long: `Smelt a type directory into its published ingot.
+		Short: "Pack type directories into their ingots and sidecars",
+		Long: `Smelt registry types into their published ingots.
 
---path names a registry-layout type version directory — the path holding
-project-type.json, e.g. python/astral/lib/v1. The directory's position in
-the tree must agree with the file (the registry invariant: the last three
-path segments are the type name, and the version directory is v<N> matching
-the file's "version"). The smelt fails loudly on a mismatch rather than
-publishing an incoherent artifact.
+--type names one type by its three-part name (e.g. python/astral/lib),
+resolved to the type directory under the current directory; --all smelts
+every type found under the current directory. The version comes from the
+type's project-type.json — bump it there to publish a new release, exactly
+like a version field in a Python package. The type's position in the tree
+must agree with the file (the registry invariant: the last three path
+segments are the type name); the smelt fails loudly on a mismatch rather
+than publishing an incoherent artifact.
 
-Writes <flat-name>.ingot (a reproducible tar archive of project-type.json
-plus the type's scripts/ and help/) and its .sha256 sidecar into the
-directory. CI (the registry repo's "task publish") invokes this for every
-type; the sidecar is what "smith sync" verifies the download against.
+Each smelt writes three files into the type directory:
+<flat-name>@v<N>.ingot (a reproducible tar of project-type.json plus the
+type's scripts/, help/, and template/), its .sha256 sidecar, and its
+.metadata.json capsule (name, version, description, sha256 — everything a
+registry needs to index the release without unpacking it). Artifacts
+accumulate per version; old versions' artifacts stay on the shelf.
 
 --validate runs every check short of writing: schema validation, the
 registry invariants, a trial render of the packaged template (when the
-type carries one), and an in-memory pack — but leaves the directory
-untouched. Use it in CI or before publishing to confirm a type is
-smeltable.`,
+type carries one), and an in-memory pack — but leaves the tree untouched.
+Use it in CI or before publishing to confirm a type is smeltable.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			path, err := cmd.Flags().GetString("path")
+			typeName, err := cmd.Flags().GetString("type")
 			if err != nil {
 				return err
 			}
-			if path == "" {
-				return fmt.Errorf("smith smelt: --path is required (the type version directory, e.g. python/astral/lib/v1)")
+			all, err := cmd.Flags().GetBool("all")
+			if err != nil {
+				return err
 			}
 			validate, err := cmd.Flags().GetBool("validate")
 			if err != nil {
 				return err
 			}
-			return runSmelt(cmd, path, validate)
+			switch {
+			case all && typeName != "":
+				return fmt.Errorf("smith smelt: --type and --all are mutually exclusive")
+			case !all && typeName == "":
+				return fmt.Errorf("smith smelt: one of --type <language/flavor/kind> or --all is required")
+			case all:
+				return runSmeltAll(cmd, validate)
+			default:
+				return runSmeltType(cmd, typeName, validate)
+			}
 		},
 	}
-	cmd.Flags().String("path", "",
-		"type version directory to pack (registry layout: <language>/<flavor>/<kind>/v<N>)")
+	cmd.Flags().String("type", "",
+		"type to pack, by three-part name (e.g. python/astral/lib); the version comes from its project-type.json")
+	cmd.Flags().Bool("all", false,
+		"pack every type found under the current directory")
 	cmd.Flags().Bool("validate", false,
-		"check the type (schema, registry invariants, packability) without writing the ingot or sidecar")
+		"check the type(s) (schema, registry invariants, packability) without writing artifacts")
 	return cmd
 }
 
-func runSmelt(cmd *cobra.Command, arg string, validate bool) error {
-	dir, err := filepath.Abs(arg)
+// runSmeltType smelts the one type named by --type: the directory
+// <cwd>/<language>/<flavor>/<kind>.
+func runSmeltType(cmd *cobra.Command, name string, validate bool) error {
+	parts := strings.Split(name, "/")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return fmt.Errorf("smith smelt: --type wants <language>/<flavor>/<kind> (e.g. python/astral/lib), got %q", name)
+	}
+	dir, err := filepath.Abs(filepath.Join(parts...))
 	if err != nil {
 		return fmt.Errorf("smith smelt: %w", err)
 	}
-	pt, ingotBytes, names, err := smeltType(dir)
+	if _, err := os.Stat(filepath.Join(dir, "project-type.json")); err != nil {
+		return fmt.Errorf("smith smelt: no type %q under the current directory (%s)", name, dir)
+	}
+	_, err = smeltDir(cmd, dir, validate)
+	return err
+}
+
+// runSmeltAll smelts every type directory under the current directory: any
+// directory holding a project-type.json, its last three path segments
+// naming the type. Noise directories (VCS, caches, dependencies) are
+// skipped; finding nothing is an error.
+func runSmeltAll(cmd *cobra.Command, validate bool) error {
+	root, err := filepath.Abs(".")
 	if err != nil {
 		return fmt.Errorf("smith smelt: %w", err)
+	}
+	var dirs []string
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if path != root && smeltSkipDir(d.Name()) {
+			return filepath.SkipDir
+		}
+		if _, err := os.Stat(filepath.Join(path, "project-type.json")); err == nil {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("smith smelt: %w", err)
+	}
+	if len(dirs) == 0 {
+		return fmt.Errorf("smith smelt: --all found no types under %s (no project-type.json anywhere)", root)
+	}
+	sort.Strings(dirs)
+	smelted := 0
+	for _, dir := range dirs {
+		ok, err := smeltDir(cmd, dir, validate)
+		if err != nil {
+			return err
+		}
+		smelted += ok
+	}
+	verb := "smelted"
+	if validate {
+		verb = "validated"
+	}
+	fmt.Fprintf(stdout(cmd), "%s %d type(s)\n", verb, smelted)
+	return nil
+}
+
+// smeltSkipDir reports whether --all walking should skip a directory by
+// name: VCS and tool state, dependency trees, build output.
+func smeltSkipDir(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "node_modules", "__pycache__", "dist", "target", "site":
+		return true
+	}
+	return false
+}
+
+// smeltDir validates and packs the one type directory at dir, writing the
+// ingot, its sidecar, and its metadata capsule into the same directory (the
+// artifact shelf). It returns 1 when the type was smelted (0 with
+// --validate), for the --all summary.
+func smeltDir(cmd *cobra.Command, dir string, validate bool) (int, error) {
+	pt, ingotBytes, names, err := smeltType(dir)
+	if err != nil {
+		return 0, fmt.Errorf("smith smelt: %w", err)
 	}
 
 	if validate {
 		fmt.Fprintf(stdout(cmd), "valid %s@%d (%s, %d file(s) would be packed)\n",
-			pt.Name, pt.Version, arg, len(names))
-		return nil
+			pt.Name, pt.Version, dir, len(names))
+		return 0, nil
 	}
 
 	artifactName := ingot.FileName(pt.Name, pt.Version)
 	artifact, sidecar, err := writeArtifact(dir, artifactName, ingotBytes)
 	if err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
+		return 0, fmt.Errorf("smith smelt: %w", err)
+	}
+	metadata, err := ingot.WriteMetadata(dir, pt.Name, pt.Version, pt.Description, ingotBytes)
+	if err != nil {
+		return 0, fmt.Errorf("smith smelt: %w", err)
 	}
 
 	out := stdout(cmd)
 	for _, name := range names {
 		fmt.Fprintf(out, "  packed %s\n", name)
 	}
-	fmt.Fprintf(out, "wrote %s (%d file(s), %s)\nwrote %s\n",
-		artifact, len(names), ingot.Hash(ingotBytes), sidecar)
-	return nil
+	fmt.Fprintf(out, "wrote %s (%d file(s), %s)\nwrote %s\nwrote %s\n",
+		artifact, len(names), ingot.Hash(ingotBytes), sidecar, metadata)
+	return 1, nil
 }
 
 // smeltType validates a registry type directory (schema via Load, the
@@ -122,8 +221,8 @@ func smeltType(dir string) (pt *projecttype.ProjectType, ingotBytes []byte, name
 	return pt, ingotBytes, names, nil
 }
 
-// writeArtifact writes <flat-name>.ingot and its .sha256 sidecar into dir,
-// returning both paths.
+// writeArtifact writes <flat-name>@v<N>.ingot and its .sha256 sidecar into
+// dir, returning both paths.
 func writeArtifact(dir, artifactName string, ingotBytes []byte) (artifact, sidecar string, err error) {
 	artifact = filepath.Join(dir, artifactName)
 	if err := os.WriteFile(artifact, ingotBytes, 0o644); err != nil {
@@ -170,17 +269,14 @@ func validatePackedTemplate(dir string) error {
 }
 
 // checkRegistryPosition enforces the registry invariant on disk: the type
-// version directory's path tail must read <name>/v<N> with the name matching
-// project-type.json's "name" and N its "version".
+// directory's last three path segments must read <language>/<flavor>/<kind>
+// and match project-type.json's "name". The version is the file's alone —
+// the tree holds the current source per type, and artifacts accumulate
+// versioned on the shelf.
 func checkRegistryPosition(dir string, pt *projecttype.ProjectType) error {
-	base := filepath.Base(dir)
-	if want := "v" + strconv.Itoa(pt.Version); base != want {
-		return fmt.Errorf("%s: version directory is %q but project-type.json declares version %d (registry layout wants %q)",
-			dir, base, pt.Version, want)
-	}
-	segs := strings.Split(filepath.ToSlash(filepath.Dir(dir)), "/")
+	segs := strings.Split(filepath.ToSlash(dir), "/")
 	if len(segs) < 3 {
-		return fmt.Errorf("%s: type directory must sit at <language>/<flavor>/<kind>/v<N>", dir)
+		return fmt.Errorf("%s: type directory must sit at <language>/<flavor>/<kind>", dir)
 	}
 	name := strings.Join(segs[len(segs)-3:], "/")
 	if name != pt.Name {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,11 +12,10 @@ import (
 )
 
 // writeRegistryTypeDir creates a registry-layout type directory
-// <root>/<lang>/<flavor>/<kind>/v<N> with the given files and returns the
-// version directory.
-func writeRegistryTypeDir(t *testing.T, root, name string, version int, files map[string]string) string {
+// <root>/<lang>/<flavor>/<kind> with the given files and returns it.
+func writeRegistryTypeDir(t *testing.T, root, name string, files map[string]string) string {
 	t.Helper()
-	dir := filepath.Join(root, filepath.FromSlash(fmt.Sprintf("%s/v%d", name, version)))
+	dir := filepath.Join(root, filepath.FromSlash(name))
 	for fileName, content := range files {
 		full := filepath.Join(dir, filepath.FromSlash(fileName))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -30,14 +30,15 @@ func writeRegistryTypeDir(t *testing.T, root, name string, version int, files ma
 
 const smeltTypeContent = `{"name":"python/astral/lib","version":1,"description":"Python library on the Astral toolchain","tools":["python","uv"],"targets":{"build":["uv build"]}}`
 
-func TestSmeltWritesIngotAndSidecar(t *testing.T) {
+func TestSmeltWritesIngotSidecarAndMetadata(t *testing.T) {
 	root := t.TempDir()
-	dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, map[string]string{
+	dir := writeRegistryTypeDir(t, root, "python/astral/lib", map[string]string{
 		"project-type.json": smeltTypeContent,
 		"scripts/build.sh":  "#!/bin/sh\necho build\n",
 		"help/project.md":   "# project\n",
 	})
-	out, err := run(t, "smelt", "--path", dir)
+	t.Chdir(root)
+	out, err := run(t, "smelt", "--type", "python/astral/lib")
 	if err != nil {
 		t.Fatalf("smelt: %v\noutput:\n%s", err, out)
 	}
@@ -59,14 +60,28 @@ func TestSmeltWritesIngotAndSidecar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sidecar missing: %v", err)
 	}
-	want := fmt.Sprintf("%s  python-astral-lib@v1.ingot\n", strings.TrimPrefix(ingot.Hash(ingotBytes), "sha256:"))
+	hexHash := strings.TrimPrefix(ingot.Hash(ingotBytes), "sha256:")
+	want := fmt.Sprintf("%s  python-astral-lib@v1.ingot\n", hexHash)
 	if string(sidecar) != want {
 		t.Errorf("sidecar = %q, want %q", sidecar, want)
 	}
 
+	metadataBytes, err := os.ReadFile(filepath.Join(dir, "python-astral-lib@v1.metadata.json"))
+	if err != nil {
+		t.Fatalf("metadata capsule missing: %v", err)
+	}
+	var meta ingot.Metadata
+	if err := json.Unmarshal(metadataBytes, &meta); err != nil {
+		t.Fatalf("metadata is not valid JSON: %v", err)
+	}
+	if meta.Name != "python/astral/lib" || meta.Version != 1 ||
+		meta.Description != "Python library on the Astral toolchain" || meta.SHA256 != hexHash {
+		t.Errorf("metadata = %+v, want name/version/description/sha256 of the smelted artifact", meta)
+	}
+
 	// Packing again is byte-identical (reproducibility) — the first pack's
-	// own artifact is excluded from the second.
-	if _, err := run(t, "smelt", "--path", dir); err != nil {
+	// own artifacts (ingot, sidecar, metadata) are excluded from the second.
+	if _, err := run(t, "smelt", "--type", "python/astral/lib"); err != nil {
 		t.Fatalf("second smelt: %v", err)
 	}
 	again, err := os.ReadFile(artifact)
@@ -78,53 +93,111 @@ func TestSmeltWritesIngotAndSidecar(t *testing.T) {
 	}
 }
 
+// The version is the file's alone: smelt takes the type name, packs whatever
+// version project-type.json declares, and names the artifacts accordingly.
+func TestSmeltVersionComesFromTheFile(t *testing.T) {
+	root := t.TempDir()
+	dir := writeRegistryTypeDir(t, root, "python/astral/lib", map[string]string{
+		"project-type.json": strings.Replace(smeltTypeContent, `"version":1`, `"version":3`, 1),
+	})
+	t.Chdir(root)
+	if _, err := run(t, "smelt", "--type", "python/astral/lib"); err != nil {
+		t.Fatalf("smelt: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "python-astral-lib@v3.ingot")); err != nil {
+		t.Errorf("want python-astral-lib@v3.ingot on the shelf: %v", err)
+	}
+}
+
 func TestSmeltEnforcesRegistryPosition(t *testing.T) {
 	root := t.TempDir()
-
-	// Version directory does not match the file's version.
-	badVersion := writeRegistryTypeDir(t, root, "python/astral/lib", 2, map[string]string{
-		"project-type.json": smeltTypeContent, // declares version 1
-	})
-	_, err := run(t, "smelt", "--path", badVersion)
-	if err == nil || !strings.Contains(err.Error(), `version directory is "v2"`) {
-		t.Fatalf("error = %v, want version-mismatch error", err)
-	}
-
-	// Path name does not match the file's name.
-	badName := writeRegistryTypeDir(t, root, "python/other/lib", 1, map[string]string{
+	writeRegistryTypeDir(t, root, "python/other/lib", map[string]string{
 		"project-type.json": smeltTypeContent, // declares python/astral/lib
 	})
-	_, err = run(t, "smelt", "--path", badName)
+	t.Chdir(root)
+	_, err := run(t, "smelt", "--type", "python/other/lib")
 	if err == nil || !strings.Contains(err.Error(), `path implies type "python/other/lib"`) {
 		t.Fatalf("error = %v, want name-mismatch error", err)
 	}
 }
 
-func TestSmeltRefusesNonTypeDir(t *testing.T) {
-	_, err := run(t, "smelt", "--path", t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "project-type.json") {
+func TestSmeltRefusesUnknownType(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, err := run(t, "smelt", "--type", "python/astral/lib")
+	if err == nil || !strings.Contains(err.Error(), `no type "python/astral/lib"`) {
 		t.Fatalf("error = %v, want missing-type error", err)
 	}
 }
 
-func TestSmeltRequiresPathFlag(t *testing.T) {
+func TestSmeltRequiresTypeOrAll(t *testing.T) {
 	_, err := run(t, "smelt")
-	if err == nil || !strings.Contains(err.Error(), "--path is required") {
-		t.Fatalf("error = %v, want the --path guard", err)
+	if err == nil || !strings.Contains(err.Error(), "one of --type") {
+		t.Fatalf("error = %v, want the --type/--all guard", err)
+	}
+	_, err = run(t, "smelt", "--type", "python/astral/lib", "--all")
+	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("error = %v, want the mutual-exclusion error", err)
+	}
+}
+
+// --all smelts every type found under the current directory, skipping
+// hidden tool-state directories, and summarizes.
+func TestSmeltAll(t *testing.T) {
+	root := t.TempDir()
+	writeRegistryTypeDir(t, root, "python/astral/lib", map[string]string{
+		"project-type.json": smeltTypeContent,
+	})
+	writeRegistryTypeDir(t, root, "repo/uv/workspace", map[string]string{
+		"project-type.json": `{"name":"repo/uv/workspace","version":2,"description":"uv workspace","tools":["uv"],"targets":{"sync":["uv sync"]}}`,
+	})
+	// Hidden tool state must never be smelted, however deep.
+	hidden := filepath.Join(root, ".smith", "types", "mock", "std", "lib@v1")
+	if err := os.MkdirAll(hidden, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hidden, "project-type.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	out, err := run(t, "smelt", "--all")
+	if err != nil {
+		t.Fatalf("smelt --all: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "smelted 2 type(s)") {
+		t.Errorf("output missing the summary:\n%s", out)
+	}
+	for _, artifact := range []string{
+		"python/astral/lib/python-astral-lib@v1.ingot",
+		"python/astral/lib/python-astral-lib@v1.metadata.json",
+		"repo/uv/workspace/repo-uv-workspace@v2.ingot",
+	} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(artifact))); err != nil {
+			t.Errorf("artifact missing: %s (%v)", artifact, err)
+		}
+	}
+}
+
+func TestSmeltAllFindsNothing(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, err := run(t, "smelt", "--all")
+	if err == nil || !strings.Contains(err.Error(), "found no types") {
+		t.Fatalf("error = %v, want the no-types error", err)
 	}
 }
 
 func TestSmeltValidTemplateSmelts(t *testing.T) {
 	root := t.TempDir()
-	dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, map[string]string{
+	writeRegistryTypeDir(t, root, "python/astral/lib", map[string]string{
 		"project-type.json":                    smeltTypeContent,
 		"template/{{.PROJECT_NAME}}/jig.json":  `{"version":1,"variables":{"PROJECT_NAME":{"default":"demo"}}}`,
 		"template/{{.PROJECT_NAME}}/README.md": "# {{.PROJECT_NAME}}\n",
 	})
-	if _, err := run(t, "smelt", "--path", dir); err != nil {
+	t.Chdir(root)
+	if _, err := run(t, "smelt", "--type", "python/astral/lib"); err != nil {
 		t.Fatalf("smelt with a valid template: %v", err)
 	}
-	if _, err := run(t, "smelt", "--path", dir, "--validate"); err != nil {
+	if _, err := run(t, "smelt", "--type", "python/astral/lib", "--validate"); err != nil {
 		t.Fatalf("smelt --validate with a valid template: %v", err)
 	}
 }
@@ -161,8 +234,9 @@ func TestSmeltBrokenTemplateFails(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			tt.files["project-type.json"] = smeltTypeContent
-			dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, tt.files)
-			_, err := run(t, "smelt", "--path", dir)
+			dir := writeRegistryTypeDir(t, root, "python/astral/lib", tt.files)
+			t.Chdir(root)
+			_, err := run(t, "smelt", "--type", "python/astral/lib")
 			if err == nil || !strings.Contains(err.Error(), "packaged template") {
 				t.Fatalf("error = %v, want a packaged-template failure", err)
 			}
@@ -181,11 +255,12 @@ func TestSmeltBrokenTemplateFails(t *testing.T) {
 
 func TestSmeltValidateWritesNothing(t *testing.T) {
 	root := t.TempDir()
-	dir := writeRegistryTypeDir(t, root, "python/astral/lib", 1, map[string]string{
+	dir := writeRegistryTypeDir(t, root, "python/astral/lib", map[string]string{
 		"project-type.json": smeltTypeContent,
 		"scripts/build.sh":  "#!/bin/sh\necho build\n",
 	})
-	out, err := run(t, "smelt", "--path", dir, "--validate")
+	t.Chdir(root)
+	out, err := run(t, "smelt", "--type", "python/astral/lib", "--validate")
 	if err != nil {
 		t.Fatalf("smelt --validate: %v\noutput:\n%s", err, out)
 	}
@@ -198,16 +273,16 @@ func TestSmeltValidateWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".ingot") || strings.HasSuffix(e.Name(), ".sha256") {
+		if strings.HasSuffix(e.Name(), ".ingot") || strings.HasSuffix(e.Name(), ".sha256") || strings.HasSuffix(e.Name(), ".metadata.json") {
 			t.Errorf("--validate wrote %s", e.Name())
 		}
 	}
 
 	// A directory failing the registry invariant fails --validate too.
-	badName := writeRegistryTypeDir(t, root, "python/other/lib", 1, map[string]string{
+	writeRegistryTypeDir(t, root, "python/other/lib", map[string]string{
 		"project-type.json": smeltTypeContent, // declares python/astral/lib
 	})
-	_, err = run(t, "smelt", "--path", badName, "--validate")
+	_, err = run(t, "smelt", "--type", "python/other/lib", "--validate")
 	if err == nil || !strings.Contains(err.Error(), `path implies type "python/other/lib"`) {
 		t.Fatalf("error = %v, want name-mismatch error", err)
 	}

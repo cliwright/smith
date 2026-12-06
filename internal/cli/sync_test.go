@@ -54,14 +54,14 @@ func (f *fakeRegistries) serveType(t *testing.T, orgRepo, name string, version i
 // serveTypeFiles publishes a type version whose ingot holds the given files.
 func (f *fakeRegistries) serveTypeFiles(t *testing.T, orgRepo, name string, version int, files map[string]string) {
 	ingotBytes := packFilesForTest(t, files)
-	base := fmt.Sprintf("/%s/%s/v%d/%s", orgRepo, name, version, ingot.FileName(name, version))
+	base := fmt.Sprintf("/%s/%s/%s", orgRepo, name, ingot.FileName(name, version))
 	f.store[base] = ingotBytes
 	f.store[base+".sha256"] = []byte(fmt.Sprintf("%s  %s\n",
 		strings.TrimPrefix(ingot.Hash(ingotBytes), "sha256:"), ingot.FileName(name, version)))
 }
 
 func (f *fakeRegistries) corruptSidecar(orgRepo, name string, version int) {
-	base := fmt.Sprintf("/%s/%s/v%d/%s", orgRepo, name, version, ingot.FileName(name, version))
+	base := fmt.Sprintf("/%s/%s/%s", orgRepo, name, ingot.FileName(name, version))
 	f.store[base+".sha256"] = []byte(fmt.Sprintf("0000000000000000000000000000000000000000000000000000000000000000  %s\n", ingot.FileName(name, version)))
 }
 
@@ -804,12 +804,12 @@ func TestSyncForceWipesLegacyFlatInstalls(t *testing.T) {
 	}
 }
 
-// writeLocalType lays out a smelted type in a local registry root:
-// <root>/<name>/v<N>/<flat>.ingot + .sha256 — exactly what
+// writeLocalType lays out a smelted type on a local registry's shelf:
+// <root>/<name>/<flat>@v<N>.ingot + .sha256 — exactly what
 // "smith new smith/type" + "smith smelt" leave in a repo's types/ tree.
 func writeLocalType(t *testing.T, root, name string, version int, content string) {
 	t.Helper()
-	dir := filepath.Join(root, filepath.FromSlash(name), fmt.Sprintf("v%d", version))
+	dir := filepath.Join(root, filepath.FromSlash(name))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1127,7 +1127,7 @@ func TestSyncSourceTransitionMakesMarkerStale(t *testing.T) {
 
 	// The local tree stops serving the type; the remote now serves changed
 	// bytes for the same ref.
-	if err := os.RemoveAll(filepath.Join(repo, "types", "python", "acme", "lib", "v1")); err != nil {
+	if err := os.RemoveAll(filepath.Join(repo, "types", "python", "acme", "lib")); err != nil {
 		t.Fatal(err)
 	}
 	const changed = `{"name":"python/acme/lib","version":1,"description":"churned","tools":["python","uv"],"targets":{"build":["uv build"]}}`

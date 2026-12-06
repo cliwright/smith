@@ -69,7 +69,7 @@ Field by field:
 | Field | Required | What it does |
 |---|---|---|
 | `name` | yes | `language/flavor/kind`. Must match the registry directory the type lives in. |
-| `version` | yes | Integer, `1` or higher. Must match the `v<N>` directory. |
+| `version` | yes | Integer, `1` or higher. The single source of truth for the version — bump it to publish a new release. |
 | `description` | yes | One line, shown by `smith types` and target listings. |
 | `capabilities` | no | Tags from a closed list (`buildable`, `testable`, `lintable`, `formattable`, `runnable`, `packageable`, `validatable`, `planable`, `applicable`, `deployable`). Informational today. |
 | `tools` | yes | Executables the type's steps need. Checked by `smith doctor`; at least one. |

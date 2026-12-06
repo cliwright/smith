@@ -57,13 +57,13 @@ func writeTemplate(t *testing.T, repo, name string, version int, files map[strin
 	}
 }
 
-// writeTypeSource creates the source tree <repo>/types/<name>/v<N>: a
-// minimal project-type.json plus, when files is non-nil, a template
-// skeleton (jig.json plus the given files, slash-relative to
-// {{.PROJECT_NAME}}). It returns the version directory.
+// writeTypeSource creates the source tree <repo>/types/<name>: a minimal
+// project-type.json (declaring the given version) plus, when files is
+// non-nil, a template skeleton (jig.json plus the given files,
+// slash-relative to {{.PROJECT_NAME}}). It returns the type directory.
 func writeTypeSource(t *testing.T, repo, name string, version int, files map[string]string) string {
 	t.Helper()
-	vdir := filepath.Join(repo, "types", filepath.FromSlash(name), "v"+strconv.Itoa(version))
+	vdir := filepath.Join(repo, "types", filepath.FromSlash(name))
 	if err := os.MkdirAll(vdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -92,17 +92,24 @@ func writeTypeSource(t *testing.T, repo, name string, version int, files map[str
 	return vdir
 }
 
-// writeSmeltedType writes the source tree and then packs it the way smith
-// smelt does: <flat-name>.ingot plus its .sha256 sidecar inside v<N>. It
-// returns the artifact path.
-func writeSmeltedType(t *testing.T, repo, name string, version int, files map[string]string) string {
+// writeShelfIngot packs the given files into an ingot and writes it with
+// its sidecar onto a type's shelf; files == nil packs the source tree as it
+// stands (what smith smelt does). Returns the artifact path. The shelf is
+// how an earlier published version stays reachable once the source tree has
+// moved on.
+func writeShelfIngot(t *testing.T, repo, name string, version int, files map[string]string) string {
 	t.Helper()
-	vdir := writeTypeSource(t, repo, name, version, files)
-	packed, err := ingot.Pack(vdir)
-	if err != nil {
-		t.Fatalf("ingot.Pack: %v", err)
+	var packed []byte
+	if files != nil {
+		packed = packFilesForTest(t, files)
+	} else {
+		var err error
+		packed, err = ingot.Pack(filepath.Join(repo, "types", filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatalf("ingot.Pack: %v", err)
+		}
 	}
-	artifact := filepath.Join(vdir, ingot.FileName(name, version))
+	artifact := filepath.Join(repo, "types", filepath.FromSlash(name), ingot.FileName(name, version))
 	if err := os.WriteFile(artifact, packed, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +118,15 @@ func writeSmeltedType(t *testing.T, repo, name string, version int, files map[st
 		t.Fatal(err)
 	}
 	return artifact
+}
+
+// writeSmeltedType writes the source tree and then packs it the way smith
+// smelt does: <flat-name>@v<N>.ingot plus its .sha256 sidecar on the shelf.
+// It returns the artifact path.
+func writeSmeltedType(t *testing.T, repo, name string, version int, files map[string]string) string {
+	t.Helper()
+	writeTypeSource(t, repo, name, version, files)
+	return writeShelfIngot(t, repo, name, version, nil)
 }
 
 // writeVars renders values to a JSON vars file for non-interactive renders.
@@ -383,14 +399,14 @@ func TestNewTypeKindScaffoldsValidatesAndHintsSmelt(t *testing.T) {
 	t.Chdir(repo)
 
 	out, err := run(t, "new", "smith/std/type",
-		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib/v1"}))
+		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib"}))
 	if err != nil {
 		t.Fatalf("new: %v\noutput:\n%s", err, out)
 	}
 	if !strings.Contains(out, "Validated python/acme/lib@1") {
 		t.Errorf("output missing validation line:\n%s", out)
 	}
-	if !strings.Contains(out, "next: smith smelt --path types/python/acme/lib/v1") {
+	if !strings.Contains(out, "next: smith smelt --type python/acme/lib") {
 		t.Errorf("output missing smelt hint:\n%s", out)
 	}
 	if slices.Contains(projectRoots(t, repo), "types") {
@@ -405,8 +421,8 @@ func TestNewTypeKindValidationFailures(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "version disagrees with v-dir",
-			content: `{"name": "python/acme/lib", "version": 2, "description": "x", "tools": ["uv"], "targets": {"build": ["uv build"]}}`,
+			name:    "name disagrees with the path",
+			content: `{"name": "python/other/lib", "version": 1, "description": "x", "tools": ["uv"], "targets": {"build": ["uv build"]}}`,
 			wantErr: "registry-layout check",
 		},
 		{
@@ -430,7 +446,7 @@ func TestNewTypeKindValidationFailures(t *testing.T) {
 			t.Chdir(repo)
 
 			_, err := run(t, "new", "smith/std/type",
-				"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib/v1"}))
+				"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib"}))
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want substring %q", err, tt.wantErr)
 			}
@@ -448,7 +464,7 @@ func TestNewTypeKindNoManifestIsANote(t *testing.T) {
 	t.Chdir(repo)
 
 	out, err := run(t, "new", "smith/std/type",
-		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib/v1"}))
+		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib"}))
 	if err != nil {
 		t.Fatalf("new: %v\noutput:\n%s", err, out)
 	}
@@ -464,8 +480,8 @@ func TestNewTypeKindMultipleManifestsFail(t *testing.T) {
 	repo := t.TempDir()
 	writeNewRepo(t, repo)
 	writeTemplate(t, repo, "smith/std/type", 1, map[string]string{
-		"acme/lib/v1/project-type.json":  validTypeJSON,
-		"acme/tool/v1/project-type.json": validTypeJSON,
+		"acme/lib/project-type.json":  validTypeJSON,
+		"acme/tool/project-type.json": validTypeJSON,
 	})
 	t.Chdir(repo)
 
@@ -476,32 +492,23 @@ func TestNewTypeKindMultipleManifestsFail(t *testing.T) {
 	}
 }
 
-func TestNewTypeKindV2NextToExistingV1(t *testing.T) {
+// Scaffolding a type that already exists in the tree refuses to overwrite
+// it — a version bump is an edit to the existing project-type.json, not a
+// second tree.
+func TestNewTypeKindRefusesExistingType(t *testing.T) {
 	repo := t.TempDir()
 	writeNewRepo(t, repo)
 	writeTemplate(t, repo, "smith/std/type", 1, map[string]string{
-		"project-type.json": strings.Replace(validTypeJSON, `"version": 1`, `"version": 2`, 1),
+		"project-type.json": validTypeJSON,
 	})
 	t.Chdir(repo)
-	// An earlier scaffold already lives in the tree; only v2 is new.
-	v1 := filepath.Join(repo, "types", "python", "acme", "lib", "v1")
-	if err := os.MkdirAll(v1, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(v1, "project-type.json"), []byte(validTypeJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// The type already lives in the tree.
+	writeTypeSource(t, repo, "python/acme/lib", 1, nil)
 
-	out, err := run(t, "new", "smith/std/type",
-		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib/v2"}))
-	if err != nil {
-		t.Fatalf("new: %v\noutput:\n%s", err, out)
-	}
-	if !strings.Contains(out, "Validated python/acme/lib@2") {
-		t.Errorf("output should validate the NEW version:\n%s", out)
-	}
-	if !strings.Contains(out, "next: smith smelt --path types/python/acme/lib/v2") {
-		t.Errorf("output missing v2 smelt hint:\n%s", out)
+	_, err := run(t, "new", "smith/std/type",
+		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "python/acme/lib"}))
+	if err == nil || !strings.Contains(err.Error(), "would overwrite") {
+		t.Fatalf("error = %v, want the overwrite refusal", err)
 	}
 }
 
@@ -514,7 +521,7 @@ func TestNewFallsBackToSmeltedIngot(t *testing.T) {
 	})
 	// Edits after smelting must NOT leak into the render: the packaged,
 	// sidecar-verified bytes are what get rendered.
-	vdir := filepath.Join(repo, "types", "python", "std", "lib", "v1")
+	vdir := filepath.Join(repo, "types", "python", "std", "lib")
 	readme := filepath.Join(vdir, "template", "{{.PROJECT_NAME}}", "README.md")
 	if err := os.WriteFile(readme, []byte("edited after smelt\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -537,11 +544,17 @@ func TestNewFallsBackToSmeltedIngot(t *testing.T) {
 	}
 }
 
+// The source tree holds the current version; earlier versions stay
+// renderable from their shelf ingots. The default is the file's version,
+// --version reaches back to a shelf artifact.
 func TestNewIngotFallbackVersionSelection(t *testing.T) {
 	repo := t.TempDir()
 	writeNewRepo(t, repo)
-	writeSmeltedType(t, repo, "python/std/lib", 1, map[string]string{"VERSION.txt": "one"})
 	writeSmeltedType(t, repo, "python/std/lib", 2, map[string]string{"VERSION.txt": "two"})
+	writeShelfIngot(t, repo, "python/std/lib", 1, map[string]string{
+		"template/{{.PROJECT_NAME}}/jig.json":    `{"version": 1, "variables": {"PROJECT_NAME": {"default": "my-project"}}}`,
+		"template/{{.PROJECT_NAME}}/VERSION.txt": "one",
+	})
 	t.Chdir(repo)
 
 	_, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "latest"}))
@@ -553,7 +566,7 @@ func TestNewIngotFallbackVersionSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(data) != "two" {
-		t.Errorf("default render = %q, want latest version v2", data)
+		t.Errorf("default render = %q, want the current version v2", data)
 	}
 
 	_, err = run(t, "new", "python/std/lib", "--version", "1",
@@ -566,7 +579,7 @@ func TestNewIngotFallbackVersionSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(data) != "one" {
-		t.Errorf("--version 1 render = %q, want v1 content", data)
+		t.Errorf("--version 1 render = %q, want the shelf's v1 content", data)
 	}
 }
 

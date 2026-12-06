@@ -1,14 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -57,7 +56,7 @@ to workspace.project_roots if missing — except for the "type" kind: a type
 source tree is not a project, so types/ is never added.
 
 The kind "type" scaffolds a registry project-type source tree instead of a
-project: the rendered <language>/<flavor>/<kind>/v<N>/project-type.json is
+project: the rendered <language>/<flavor>/<kind>/project-type.json is
 validated against the project-type schema and the registry layout, and the
 smelt next step is printed.`,
 		Args:         cobra.ExactArgs(1),
@@ -262,12 +261,18 @@ func ingotTemplateSource(regName, typesAbs, name string, version int) (src *temp
 			cleanup: func() { os.RemoveAll(tmp) },
 		}, true, nil
 	case errors.Is(err, sync.ErrNotFound):
-		// Unsmelted dev loop: render straight from the source tree.
-		vdir := filepath.Join(typesAbs, filepath.FromSlash(name), "v"+strconv.Itoa(n), "template")
+		// Unsmelted dev loop: render straight from the source tree — but
+		// the source is always the CURRENT version, so an explicit older
+		// --version has nothing to render from when its shelf artifact is
+		// missing.
+		if current, cerr := currentTypeVersion(typesAbs, name); cerr != nil || n != current {
+			return nil, false, nil
+		}
+		vdir := filepath.Join(typesAbs, filepath.FromSlash(name), "template")
 		if info, err := os.Stat(filepath.Join(vdir, jig.TemplateDirName)); err == nil && info.IsDir() {
 			return &templateSource{
 				dir:     vdir,
-				desc:    fmt.Sprintf("template %s/v%d (unsmelted source, registry %q)", name, n, regName),
+				desc:    fmt.Sprintf("template %s@%d (unsmelted source, registry %q)", name, n, regName),
 				cleanup: func() {},
 			}, true, nil
 		}
@@ -277,33 +282,43 @@ func ingotTemplateSource(regName, typesAbs, name string, version int) (src *temp
 	}
 }
 
-var typeVersionDirPattern = regexp.MustCompile(`^v([1-9][0-9]*)$`)
-
-// resolveTypeVersion picks the type version to read under typesAbs/<name>:
-// the flag value when given, else the highest v<N> directory. An error
-// means the type has no version directories there at all.
+// resolveTypeVersion picks the type version to read under typesAbs/<name>.
+// The type directory holds the CURRENT source (the version lives in
+// project-type.json, not in the path), but its shelf accumulates one ingot
+// per published version — so the flag selects any version present on the
+// shelf, and the default (0) is the file's current version. A missing file
+// means the type is absent here; a version the shelf does not hold falls
+// through to the next registry (an error return is "not present" to the
+// caller).
 func resolveTypeVersion(typesAbs, name string, version int) (int, error) {
-	if version > 0 {
-		return version, nil
-	}
-	entries, err := os.ReadDir(filepath.Join(typesAbs, filepath.FromSlash(name)))
+	current, err := currentTypeVersion(typesAbs, name)
 	if err != nil {
 		return 0, err
 	}
-	latest := 0
-	for _, e := range entries {
-		m := typeVersionDirPattern.FindStringSubmatch(e.Name())
-		if !e.IsDir() || m == nil {
-			continue
-		}
-		if n, err := strconv.Atoi(m[1]); err == nil && n > latest {
-			latest = n
-		}
+	if version == 0 || version == current {
+		return current, nil
 	}
-	if latest == 0 {
-		return 0, fmt.Errorf("no v<N> directories under %s", filepath.Join(typesAbs, filepath.FromSlash(name)))
+	// An older version: reachable only as a shelf artifact.
+	if _, err := os.Stat(filepath.Join(typesAbs, filepath.FromSlash(name), ingot.FileName(name, version))); err != nil {
+		return 0, fmt.Errorf("type %s is at version %d here and the shelf holds no v%d artifact", name, current, version)
 	}
-	return latest, nil
+	return version, nil
+}
+
+// currentTypeVersion reads the version of the type source under
+// typesAbs/<name> from its project-type.json.
+func currentTypeVersion(typesAbs, name string) (int, error) {
+	data, err := os.ReadFile(filepath.Join(typesAbs, filepath.FromSlash(name), "project-type.json"))
+	if err != nil {
+		return 0, err
+	}
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return 0, fmt.Errorf("type %s: project-type.json is malformed: %w", name, err)
+	}
+	return head.Version, nil
 }
 
 func knownKinds() string {
@@ -347,7 +362,7 @@ func checkScaffoldedType(cmd *cobra.Command, repoRoot, rootAbs string, before ma
 	sort.Strings(created)
 	switch len(created) {
 	case 0:
-		fmt.Fprintf(stdout(cmd), "Note: no new project-type.json appeared under %s — validate by hand: smith smelt --path <dir>\n", relForDisplay(repoRoot, rootAbs))
+		fmt.Fprintf(stdout(cmd), "Note: no new project-type.json appeared under %s — validate by hand: smith smelt --type <language/flavor/kind>\n", relForDisplay(repoRoot, rootAbs))
 		return nil
 	case 1:
 	default:
@@ -364,7 +379,7 @@ func checkScaffoldedType(cmd *cobra.Command, repoRoot, rootAbs string, before ma
 		return fmt.Errorf("scaffolded type failed the registry-layout check: %w", err)
 	}
 	fmt.Fprintf(stdout(cmd), "Validated %s@%d against the project-type schema and the registry layout\n", pt.Name, pt.Version)
-	fmt.Fprintf(stdout(cmd), "next: smith smelt --path %s\n", relForDisplay(repoRoot, filepath.Dir(ptPath)))
+	fmt.Fprintf(stdout(cmd), "next: smith smelt --type %s\n", pt.Name)
 	return nil
 }
 

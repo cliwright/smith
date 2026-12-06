@@ -73,10 +73,10 @@ func packForTest(t *testing.T, files map[string]string) []byte {
 }
 
 // serveIngot registers an ingot and its sha256 sidecar at the registry path
-// <name>/v<N>/<flat-ingot-name>.
+// <name>/<flat-name>@v<N>.ingot (the shelf).
 func serveIngot(t *testing.T, mux *http.ServeMux, name string, version int, ingotBytes []byte) string {
 	t.Helper()
-	base := fmt.Sprintf("/%s/v%d/%s", name, version, ingot.FileName(name, version))
+	base := fmt.Sprintf("/%s/%s", name, ingot.FileName(name, version))
 	mux.HandleFunc(base, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(ingotBytes)
 	})
@@ -129,7 +129,7 @@ func TestFetch(t *testing.T) {
 	})
 
 	t.Run("sidecar drift is a hard error", func(t *testing.T) {
-		base := fmt.Sprintf("/python/astral/lib/v1/%s", ingot.FileName("python/astral/lib", 1))
+		base := fmt.Sprintf("/python/astral/lib/%s", ingot.FileName("python/astral/lib", 1))
 		mux := http.NewServeMux()
 		mux.HandleFunc(base, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write(ingotBytes)
@@ -147,7 +147,7 @@ func TestFetch(t *testing.T) {
 	})
 
 	t.Run("malformed sidecar", func(t *testing.T) {
-		base := fmt.Sprintf("/python/astral/lib/v1/%s", ingot.FileName("python/astral/lib", 1))
+		base := fmt.Sprintf("/python/astral/lib/%s", ingot.FileName("python/astral/lib", 1))
 		mux := http.NewServeMux()
 		mux.HandleFunc(base, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write(ingotBytes)
@@ -166,7 +166,7 @@ func TestFetch(t *testing.T) {
 
 	t.Run("non-200 is an error", func(t *testing.T) {
 		mux := http.NewServeMux()
-		base := fmt.Sprintf("/python/astral/lib/v1/%s", ingot.FileName("python/astral/lib", 1))
+		base := fmt.Sprintf("/python/astral/lib/%s", ingot.FileName("python/astral/lib", 1))
 		mux.HandleFunc(base, func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "boom", http.StatusInternalServerError)
 		})
@@ -186,7 +186,7 @@ func TestFetch(t *testing.T) {
 func writeLocalRegistry(t *testing.T, name string, version int, ingotBytes []byte) string {
 	t.Helper()
 	root := t.TempDir()
-	dir := filepath.Join(root, filepath.FromSlash(name), fmt.Sprintf("v%d", version))
+	dir := filepath.Join(root, filepath.FromSlash(name))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestFetchLocal(t *testing.T) {
 	const content = `{"name":"python/astral/lib","version":1,"description":"x","tools":["python"],"targets":{"build":["true"]}}`
 	good := packForTest(t, map[string]string{"project-type.json": content})
 	artifactPath := func(root string) string {
-		return filepath.Join(root, "python", "astral", "lib", "v1", ingot.FileName("python/astral/lib", 1))
+		return filepath.Join(root, "python", "astral", "lib", ingot.FileName("python/astral/lib", 1))
 	}
 
 	t.Run("ok", func(t *testing.T) {

@@ -135,7 +135,7 @@ disk. List your private registry first and public ones as fallback, or
 keep everything local.
 
 The `path` source doubles as the development loop for type authors: run
-`smith new smith/type` to scaffold, `smith smelt --path …` to pack, then
+`smith new smith/type` to scaffold, `smith smelt --type …` to pack, then
 point a `types.path` registry at the tree and sync straight off disk. The
 same repo consumes the type before anything is pushed anywhere. See
 [Author a project type](authoring-types.md).

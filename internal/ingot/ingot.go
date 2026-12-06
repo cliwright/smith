@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +51,43 @@ func SidecarName(name string, version int) string {
 	return FileName(name, version) + ".sha256"
 }
 
+// MetadataName is the release-metadata file name: "<flat-name>@v<N>.metadata.json".
+func MetadataName(name string, version int) string {
+	return typeref.FlatName(typeref.TypeRef{Name: name, Version: version}) + ".metadata.json"
+}
+
+// Metadata is the per-release capsule smelt writes next to the ingot: the
+// facts a registry needs to build its index entry for this artifact without
+// unpacking or rehashing it. The artifact URL is deliberately absent — it is
+// a property of the publishing registry (the release it lands on), computed
+// by the registry tooling, not by smith.
+type Metadata struct {
+	Name        string `json:"name"`
+	Version     int    `json:"version"`
+	Description string `json:"description"`
+	SHA256      string `json:"sha256"` // lowercase hex of the ingot, like the sidecar
+}
+
+// WriteMetadata renders the metadata capsule for one smelted artifact and
+// writes it to dir under its MetadataName, returning the path.
+func WriteMetadata(dir string, ptName string, version int, description string, ingotBytes []byte) (string, error) {
+	m := Metadata{
+		Name:        ptName,
+		Version:     version,
+		Description: description,
+		SHA256:      strings.TrimPrefix(Hash(ingotBytes), "sha256:"),
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encoding metadata: %w", err)
+	}
+	path := filepath.Join(dir, MetadataName(ptName, version))
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		return "", fmt.Errorf("writing %s: %w", path, err)
+	}
+	return path, nil
+}
+
 // List returns the sorted slash-relative names of the regular files in an
 // ingot — the manifest a pack command prints.
 func List(ingotBytes []byte) ([]string, error) {
@@ -75,10 +113,11 @@ func Hash(data []byte) string {
 // packs of the same content are byte-identical.
 var zeroTime = time.Unix(0, 0).UTC()
 
-// excludedSuffixes are never packed: sidecars (the publisher's attestation
-// stays in the registry) and the published artifacts themselves, so repacking
-// a directory that already contains them stays self-consistent.
-var excludedSuffixes = []string{".sha256", ".ingot"}
+// excludedSuffixes are never packed: sidecars and metadata capsules (the
+// publisher's attestation and release bookkeeping stay in the registry) and
+// the published artifacts themselves, so repacking a directory that already
+// contains them stays self-consistent.
+var excludedSuffixes = []string{".sha256", ".ingot", ".metadata.json"}
 
 // Pack builds the ingot for the type version rooted at dir (a registry-layout
 // directory holding project-type.json, optionally scripts/ and help/). The
