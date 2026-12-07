@@ -378,9 +378,12 @@ func (rc *repoContext) dispatchRepo(cmd *cobra.Command, rest []string) error {
 				filepath.Join(cacheDirName, repoYMLName))
 			return nil
 		}
-		for _, a := range attachments {
-			fmt.Fprintln(out, a.Manifest.Name)
+		entries := make([]annotatedEntry, len(attachments))
+		for i, a := range attachments {
+			entries[i] = annotatedEntry{name: a.Manifest.Name, desc: a.Manifest.Types.String()}
 		}
+		fmt.Fprintln(out, "Repo targets:")
+		renderAnnotated(out, entries)
 		return nil
 	}
 	if rest[0] == "list" {
@@ -654,9 +657,12 @@ func (rc *repoContext) dispatchNamespace(cmd *cobra.Command, ns string, rest []s
 			fmt.Fprintf(out, "no projects in %q\n", ns)
 			return nil
 		}
-		for _, p := range nsProjects {
-			fmt.Fprintln(out, p.Manifest.Name)
+		entries := make([]annotatedEntry, len(nsProjects))
+		for i, p := range nsProjects {
+			entries[i] = annotatedEntry{name: p.Manifest.Name, desc: p.Manifest.Description}
 		}
+		fmt.Fprintf(out, "Projects in %s:\n", ns)
+		renderAnnotated(out, entries)
 		return nil
 	}
 	if rest[0] == "list" {

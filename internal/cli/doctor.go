@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/manifest"
+	"github.com/cliwright/smith/internal/projecttype"
+	"github.com/cliwright/smith/internal/term"
 	"github.com/cliwright/smith/internal/trust"
 	"github.com/cliwright/smith/internal/typeref"
 )
@@ -22,8 +25,12 @@ import (
 // an "Error:" line: the findings themselves are the output, on stdout.
 var errUnhealthy = errors.New("doctor found problems")
 
-// versionProbeTimeout bounds the <tool> --version probe.
+// versionProbeTimeout bounds a tool's version probe.
 const versionProbeTimeout = 10 * time.Second
+
+// doctorConsumerCap caps the "needed by" list per tool; longer lists render
+// as the first few names plus "+N more".
+const doctorConsumerCap = 3
 
 func newDoctorCmd() *cobra.Command {
 	return &cobra.Command{
@@ -67,8 +74,11 @@ func runDoctor(cmd *cobra.Command) error {
 	out := stdout(cmd)
 
 	// needers aggregates, per tool, the sorted deduped list of consumers:
-	// project names, "repo", or "repo:<alias>".
+	// project names, "repo", or "repo:<alias>". probes carries the version
+	// probe config of each tool (first explicit declaration wins — a type's
+	// {"name", "command", "version_pattern"} tool form).
 	needers := map[string][]toolNeeder{}
+	probes := map[string]projecttype.Tool{}
 	var warnings []string
 	// Trust findings follow the unloadable-type pattern: they never block
 	// the check, they are reported (once per ref, however many consumers
@@ -116,12 +126,14 @@ func runDoctor(cmd *cobra.Command) error {
 		trustNotes(sortedKeys(rt.Dirs), label)
 		for _, t := range rt.Types {
 			for _, tool := range t.Tools {
-				addNeeder(needers, tool, label)
+				addNeeder(needers, tool.Name, label)
+				addProbe(probes, tool)
 			}
 		}
 		for _, ns := range sortedKeys(rt.Includes) {
 			for _, tool := range rt.Includes[ns].Type.Tools {
-				addNeeder(needers, tool, label)
+				addNeeder(needers, tool.Name, label)
+				addProbe(probes, tool)
 			}
 		}
 	}
@@ -139,7 +151,7 @@ func runDoctor(cmd *cobra.Command) error {
 	if trust.Bypassed() {
 		fmt.Fprintln(out, "SMITH_AUTO_TRUST=1 — trust model bypassed")
 	}
-	return reportDoctor(out, needers, warnings)
+	return reportDoctor(out, term.For(out), needers, probes, warnings)
 }
 
 // refsLabel names manifest type refs for messages: "type a@1" for one ref,
@@ -181,63 +193,141 @@ func addNeeder(needers map[string][]toolNeeder, tool, needer string) {
 	needers[tool] = append(needers[tool], needer)
 }
 
-// reportDoctor probes every required tool and prints the findings: one line
-// per found tool, a "missing:" section, a "warnings:" section for unloadable
-// types and trust findings, and a summary line. Returns errUnhealthy when
-// anything is missing or any warning was collected.
-func reportDoctor(out io.Writer, needers map[string][]toolNeeder, warnings []string) error {
+// addProbe records a tool's version-probe config; the first declaration of
+// a tool wins (registries and projects resolve in priority order), except
+// that a bare name (no probe config) never shadows an explicit probe.
+func addProbe(probes map[string]projecttype.Tool, tool projecttype.Tool) {
+	existing, seen := probes[tool.Name]
+	existingBare := existing.Command == "" && existing.Pattern == ""
+	newBare := tool.Command == "" && tool.Pattern == ""
+	if !seen || (existingBare && !newBare) {
+		probes[tool.Name] = tool
+	}
+}
+
+// reportDoctor probes every required tool and prints the findings as an
+// aligned table: ✓ rows with the parsed version, ✗ rows for missing tools,
+// each annotated with its (capped) consumer list. Then a "warnings:"
+// section for unloadable types and trust findings, and a summary line.
+// Returns errUnhealthy when anything is missing or any warning was
+// collected.
+func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeeder, probes map[string]projecttype.Tool, warnings []string) error {
 	tools := make([]string, 0, len(needers))
 	for tool := range needers {
 		tools = append(tools, tool)
 	}
 	sort.Strings(tools)
 
-	var missing []string
-	ok := 0
+	type row struct {
+		found     bool
+		name      string
+		version   string
+		consumers []string
+	}
+	rows := make([]row, 0, len(tools))
+	missing := 0
+	nameWidth, versionWidth := 0, 0
 	for _, tool := range tools {
 		consumers := sortedCopy(needers[tool])
+		r := row{name: tool, consumers: consumers}
 		if _, err := exec.LookPath(tool); err != nil {
-			missing = append(missing, fmt.Sprintf("%s  needed by: %s", tool, strings.Join(consumers, ", ")))
-			continue
+			r.version = "missing"
+			missing++
+		} else {
+			r.found = true
+			// Repo-level tools (repo.yml tools:) carry no probe config —
+			// the default "<name> --version" probe applies.
+			spec, declared := probes[tool]
+			if !declared {
+				spec = projecttype.Tool{Name: tool}
+			}
+			r.version = probeVersion(spec)
 		}
-		ok++
-		fmt.Fprintf(out, "%s  %s  needed by: %s\n", tool, probeVersion(tool), strings.Join(consumers, ", "))
+		rows = append(rows, r)
+		if len(tool) > nameWidth {
+			nameWidth = len(tool)
+		}
+		if len(r.version) > versionWidth {
+			versionWidth = len(r.version)
+		}
 	}
 
-	if len(missing) > 0 {
-		fmt.Fprintln(out, "missing:")
-		for _, line := range missing {
-			fmt.Fprintln(out, line)
+	fmt.Fprintf(out, "%s\n", style.Bold("toolchain:"))
+	for _, r := range rows {
+		marker := style.Green("✓")
+		version := r.version
+		if !r.found {
+			marker = style.BoldRed("✗")
+			version = style.BoldRed(version)
+		} else if r.version == "version unknown" {
+			version = style.Dim(version)
 		}
+		fmt.Fprintf(out, "  %s %-*s  %-*s  %s\n", marker, nameWidth, r.name, versionWidth, version,
+			style.Dim("("+formatConsumers(r.consumers)+")"))
 	}
+
 	if len(warnings) > 0 {
-		fmt.Fprintln(out, "warnings:")
+		fmt.Fprintf(out, "\n%s\n", style.Bold("warnings:"))
 		for _, warning := range warnings {
-			fmt.Fprintln(out, warning)
+			fmt.Fprintf(out, "  - %s\n", warning)
 		}
 	}
 
-	summary := fmt.Sprintf("doctor: %d ok, %d missing", ok, len(missing))
+	summary := fmt.Sprintf("doctor: %d ok, %d missing", len(rows)-missing, missing)
 	if len(warnings) > 0 {
 		summary += fmt.Sprintf(", %d warning(s)", len(warnings))
 	}
-	fmt.Fprintln(out, summary)
+	fmt.Fprintf(out, "\n%s\n", style.Dim(summary))
 
-	if len(missing) > 0 || len(warnings) > 0 {
+	if missing > 0 || len(warnings) > 0 {
 		return errUnhealthy
 	}
 	return nil
 }
 
-// probeVersion returns the first non-empty line of `<tool> --version`,
-// trimmed, or "version unknown" when the probe errors, times out, or prints
-// nothing.
-func probeVersion(tool string) string {
+// formatConsumers renders the consumer list capped at doctorConsumerCap
+// names, with a "+N more" tail beyond that.
+func formatConsumers(consumers []string) string {
+	if len(consumers) <= doctorConsumerCap {
+		return strings.Join(consumers, ", ")
+	}
+	return fmt.Sprintf("%s, +%d more", strings.Join(consumers[:doctorConsumerCap], ", "), len(consumers)-doctorConsumerCap)
+}
+
+// probeVersion runs the tool's version probe and returns the version string:
+// the type's command (default "<name> --version"), whitespace-split, run
+// without a shell; the type's version_pattern (when set) extracts the first
+// capture group — or the whole match when the pattern has none — from the
+// output; without a pattern the first non-empty line is reported. A probe
+// that errors, times out, or matches nothing reports "version unknown".
+func probeVersion(tool projecttype.Tool) string {
+	command := tool.Command
+	if command == "" {
+		command = tool.Name + " --version"
+	}
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return "version unknown"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), versionProbeTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, tool, "--version").CombinedOutput()
+	output, err := exec.CommandContext(ctx, fields[0], fields[1:]...).CombinedOutput()
 	if err != nil {
 		return "version unknown"
+	}
+	if tool.Pattern != "" {
+		re, err := regexp.Compile(tool.Pattern)
+		if err != nil {
+			return "version unknown"
+		}
+		match := re.FindSubmatch(output)
+		if match == nil {
+			return "version unknown"
+		}
+		if len(match) > 1 {
+			return string(match[1])
+		}
+		return string(match[0])
 	}
 	for line := range strings.Lines(string(output)) {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {

@@ -134,7 +134,7 @@ func (hc *helpContext) writeTypeBlock(doc *bytes.Buffer, t *projecttype.ProjectT
 	} else {
 		fmt.Fprintf(doc, "- working_dir: `%s`\n", workingDir)
 	}
-	fmt.Fprintf(doc, "- tools: %s\n\n", strings.Join(t.Tools, ", "))
+	fmt.Fprintf(doc, "- tools: %s\n\n", strings.Join(projecttype.ToolNames(t.Tools), ", "))
 
 	doc.WriteString("## Template vars\n\n")
 	doc.WriteString(markdownVarsTable(vars, t))

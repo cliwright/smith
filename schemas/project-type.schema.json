@@ -42,10 +42,37 @@
       "uniqueItems": true
     },
     "tools": {
-      "description": "Tools required on PATH to run this type's targets (BYOT). Version constraints may be added later.",
+      "description": "Tools required on PATH to run this type's targets (BYOT). Version constraints may be added later. Each entry is either a bare name (smith doctor probes '<name> --version') or an object with an explicit version probe.",
       "type": "array",
       "minItems": 1,
-      "items": { "type": "string", "minLength": 1 },
+      "items": {
+        "oneOf": [
+          {
+            "description": "Bare form: just the tool name.",
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "description": "Explicit form: the tool name plus an optional version probe override.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "command": {
+                "description": "Version probe command (default '<name> --version'), whitespace-split and run without a shell.",
+                "type": "string",
+                "minLength": 1
+              },
+              "version_pattern": {
+                "description": "Regex applied to the probe output; the first capture group (or the whole match when there is none) is the reported version.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "uniqueItems": true
     },
     "working_dir": {

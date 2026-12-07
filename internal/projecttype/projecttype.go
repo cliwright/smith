@@ -16,14 +16,17 @@ import (
 
 // ProjectType is the typed view of project-type.json.
 type ProjectType struct {
-	Name         string              `json:"name" yaml:"name"`
-	Version      int                 `json:"version" yaml:"version"`
-	Description  string              `json:"description" yaml:"description"`
-	Capabilities []Capability        `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`
-	Tools        []string            `json:"tools" yaml:"tools"`
-	WorkingDir   WorkingDir          `json:"working_dir,omitempty" yaml:"working_dir,omitempty"`
-	Targets      map[string]Target   `json:"targets" yaml:"targets"`
-	DependsOn    map[string][]string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	Name         string       `json:"name" yaml:"name"`
+	Version      int          `json:"version" yaml:"version"`
+	Description  string       `json:"description" yaml:"description"`
+	Capabilities []Capability `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`
+	// Tools required on PATH to run this type's targets (BYOT). Each entry
+	// may carry an optional version probe (command + pattern) used by
+	// smith doctor; see Tool.
+	Tools      []Tool              `json:"tools" yaml:"tools"`
+	WorkingDir WorkingDir          `json:"working_dir,omitempty" yaml:"working_dir,omitempty"`
+	Targets    map[string]Target   `json:"targets" yaml:"targets"`
+	DependsOn  map[string][]string `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 	// Params this type declares; steps and environment values are Go
 	// templates over the merged params ({{.name}}).
 	Params      map[string]Param  `json:"params,omitempty" yaml:"params,omitempty"`
@@ -81,6 +84,60 @@ func (t Target) MarshalJSON() ([]byte, error) {
 		Steps       []string `json:"steps"`
 		Inputs      []string `json:"inputs,omitempty"`
 	}{t.Description, t.Steps, t.Inputs})
+}
+
+// Tool is one required executable of a project type: its name (resolved
+// against PATH by smith doctor and sync's tools union) and an optional
+// version-probe override. Command is the probe command (default "<name>
+// --version"), split on whitespace and run without a shell; Pattern is an
+// optional regular expression applied to the probe output — the first
+// capture group (or the whole match when the pattern has none) is the
+// reported version. In project-type.json a tool is either a bare name
+// string (the common case) or an object
+// {"name": ..., "command": ..., "version_pattern": ...}; both decode into
+// this type, and MarshalJSON writes the bare form back when there is no
+// probe config, keeping hand-written types slim.
+type Tool struct {
+	Name    string `json:"name" yaml:"name"`
+	Command string `json:"command,omitempty" yaml:"command,omitempty"`
+	Pattern string `json:"version_pattern,omitempty" yaml:"version_pattern,omitempty"`
+}
+
+// UnmarshalJSON accepts both tool forms: a bare name string, or an object
+// with name plus optional command and version_pattern.
+func (tl *Tool) UnmarshalJSON(data []byte) error {
+	var bare string
+	if err := json.Unmarshal(data, &bare); err == nil {
+		tl.Name = bare
+		tl.Command = ""
+		tl.Pattern = ""
+		return nil
+	}
+	var described struct {
+		Name    string `json:"name"`
+		Command string `json:"command"`
+		Pattern string `json:"version_pattern"`
+	}
+	if err := json.Unmarshal(data, &described); err != nil {
+		return fmt.Errorf("tool must be a name string or an object with name/command/version_pattern: %w", err)
+	}
+	tl.Name = described.Name
+	tl.Command = described.Command
+	tl.Pattern = described.Pattern
+	return nil
+}
+
+// MarshalJSON writes the bare name string when the tool carries no probe
+// config, and the object form otherwise.
+func (tl Tool) MarshalJSON() ([]byte, error) {
+	if tl.Command == "" && tl.Pattern == "" {
+		return json.Marshal(tl.Name)
+	}
+	return json.Marshal(struct {
+		Name    string `json:"name"`
+		Command string `json:"command,omitempty"`
+		Pattern string `json:"version_pattern,omitempty"`
+	}{tl.Name, tl.Command, tl.Pattern})
 }
 
 // Param is one declared type param: a required default and an optional
@@ -156,6 +213,16 @@ func RenderTemplate(text string, params map[string]string) (string, error) {
 		return "", err
 	}
 	return buf.String(), nil
+}
+
+// ToolNames flattens a tool list to names — for displays and sync's tools
+// union, which track names only.
+func ToolNames(tools []Tool) []string {
+	names := make([]string, len(tools))
+	for i, t := range tools {
+		names[i] = t.Name
+	}
+	return names
 }
 
 // Defaults returns the declared default params.

@@ -38,18 +38,21 @@ attachments — and probes each one on `PATH`:
 
 ```text
 $ smith doctor
-uv       0.9.5   needed by: repo, payments, shop-api
-docker   28.1.1  needed by: api-image
-rsync    3.4.1   needed by: repo
-
-missing:
-tofu     needed by: network
+toolchain:
+  ✓ uv      0.9.5     (repo, payments, shop-api)
+  ✓ docker  28.1.1    (api-image)
+  ✓ rsync   3.4.1     (repo)
+  ✗ tofu    missing   (network)
 
 doctor: 3 ok, 1 missing
 ```
 
-Each line shows the tool, the version it reported (or `version unknown`),
-and who needs it. Missing tools are listed under `missing:` and `doctor`
+Each row shows the tool, the version it reported (or `version unknown`),
+and who needs it. A type can control how its tools are probed — declare
+`{"name": "go", "command": "go version", "version_pattern": "go(\\S+)"}`
+in `tools` instead of the bare name; `command` defaults to
+`<name> --version` and `version_pattern` extracts the first capture group
+(or the whole match) from the output. Missing tools get a ✗ and `doctor`
 exits non-zero, so you can gate CI on it.
 
 `smith new` is the one exception to BYOT: it renders templates with jig

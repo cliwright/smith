@@ -255,7 +255,7 @@ func unionFetchedTools(repoYMLPath string, cfg *config.RepoConfig, installRoot s
 		if err != nil {
 			return nil, fmt.Errorf("installed type %s: %w", ref, err)
 		}
-		for _, tool := range pt.Tools {
+		for _, tool := range projecttype.ToolNames(pt.Tools) {
 			if !existing[tool] {
 				existing[tool] = true
 				added = append(added, tool)

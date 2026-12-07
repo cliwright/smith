@@ -10,7 +10,7 @@
 | `smith sync --force` | Delete the lock and `.smith/types/`, then rebuild from scratch. Takes no type arguments. |
 | `smith clean` | Remove `.smith/cache` (the dirty cache of target closure hashes). The next run re-executes everything and rebuilds it. Reports `removed .smith/cache` or that there was nothing to clean. |
 | `smith smelt --type <name>` / `smith smelt --all` | Pack registry types into their ingots + sidecars + metadata capsules, enforcing that path and file agree on the type name; the version comes from each `project-type.json`. `--validate` checks without writing. |
-| `smith doctor` | Probe every tool your repo needs (repo `tools` plus all type `tools`) with `<tool> --version`. Non-zero exit when anything is missing. |
+| `smith doctor` | Probe every tool your repo needs (repo `tools` plus all type `tools`) as an aligned `✓/✗` table with parsed versions. Types may declare an explicit probe (`{"name", "command", "version_pattern"}`); the default is `<name> --version`. Non-zero exit when anything is missing. |
 | `smith version` | Print the Smith version. |
 
 ## Seeing the repo

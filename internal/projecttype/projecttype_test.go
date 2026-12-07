@@ -35,7 +35,7 @@ func TestLoad(t *testing.T) {
 				if !slices.Equal(pt.Capabilities, wantCaps) {
 					t.Errorf("Capabilities = %v, want %v", pt.Capabilities, wantCaps)
 				}
-				if !slices.Equal(pt.Tools, []string{"python", "uv"}) {
+				if !slices.Equal(ToolNames(pt.Tools), []string{"python", "uv"}) {
 					t.Errorf("Tools = %v", pt.Tools)
 				}
 				if pt.WorkingDir != WorkingDirProject {
@@ -336,7 +336,7 @@ func TestLoadDualFormTargets(t *testing.T) {
 // (types stay slim), described targets as the object.
 func TestMarshalTargetForms(t *testing.T) {
 	pt := &ProjectType{
-		Name: "go/std/lib", Version: 1, Description: "x", Tools: []string{"go"},
+		Name: "go/std/lib", Version: 1, Description: "x", Tools: []Tool{{Name: "go"}},
 		Targets: map[string]Target{
 			"build": {Description: "compile", Steps: []string{"go build ./..."}},
 			"clean": {Steps: []string{"go clean"}},

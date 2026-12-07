@@ -72,7 +72,7 @@ Field by field:
 | `version` | yes | Integer, `1` or higher. The single source of truth for the version — bump it to publish a new release. |
 | `description` | yes | One line, shown by `smith types` and target listings. |
 | `capabilities` | no | Tags from a closed list (`buildable`, `testable`, `lintable`, `formattable`, `runnable`, `packageable`, `validatable`, `planable`, `applicable`, `deployable`). Informational today. |
-| `tools` | yes | Executables the type's steps need. Checked by `smith doctor`; at least one. |
+| `tools` | yes | Executables the type's steps need. Checked by `smith doctor`; at least one. Each entry is a bare name (doctor probes `<name> --version`) or an object with `name`, an optional `command` override, and an optional `version_pattern` regex (first capture group, or whole match, is the reported version). |
 | `working_dir` | no | `project` (default) or `repo` — where steps run. A manifest may override it. |
 | `targets` | yes | At least one. Each target is a steps array, or an object with `description` (up to 80 chars), `steps`, and `inputs`. |
 | `depends_on` | no | Target wiring inside this type: `"test": ["build"]` runs `build` before `test`. Target names must exist in this type. |

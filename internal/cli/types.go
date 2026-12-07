@@ -260,7 +260,7 @@ func showTypeDetail(out io.Writer, installed []installedType, arg string, status
 	if len(pt.Capabilities) > 0 {
 		fmt.Fprintf(out, "  capabilities: %s\n", strings.Join(capabilityStrings(pt.Capabilities), ", "))
 	}
-	fmt.Fprintf(out, "  tools: %s\n", strings.Join(pt.Tools, ", "))
+	fmt.Fprintf(out, "  tools: %s\n", strings.Join(projecttype.ToolNames(pt.Tools), ", "))
 	fmt.Fprintf(out, "  working_dir: %s\n", pt.WorkingDir)
 	if len(pt.Params) > 0 {
 		fmt.Fprintln(out, "  params:")

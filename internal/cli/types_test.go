@@ -32,7 +32,7 @@ func libTypeV1() *projecttype.ProjectType {
 		Version:      1,
 		Description:  "Python library on the Astral toolchain (uv, ruff, ty)",
 		Capabilities: []projecttype.Capability{projecttype.CapabilityBuildable, projecttype.CapabilityTestable},
-		Tools:        []string{"python", "uv"},
+		Tools:        []projecttype.Tool{{Name: "python"}, {Name: "uv"}},
 		WorkingDir:   projecttype.WorkingDirProject,
 		Params: map[string]projecttype.Param{
 			"config_path": {Default: "pyproject.toml", Description: "ruff/pytest config location"},
@@ -59,7 +59,7 @@ func workspaceType() *projecttype.ProjectType {
 		Name:        "repo/uv/workspace",
 		Version:     1,
 		Description: "uv workspace root environment",
-		Tools:       []string{"uv"},
+		Tools:       []projecttype.Tool{{Name: "uv"}},
 		WorkingDir:  projecttype.WorkingDirProject,
 		Targets: targetsFromSteps(map[string][]string{
 			"setup": {"uv venv", "uv sync --extra dev"},

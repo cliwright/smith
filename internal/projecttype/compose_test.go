@@ -25,7 +25,7 @@ func mkComposeType(name string, version int, targets []string, params, env map[s
 		Name:         name,
 		Version:      version,
 		Description:  "test type",
-		Tools:        []string{"sh"},
+		Tools:        []Tool{{Name: "sh"}},
 		WorkingDir:   wd,
 		Targets:      typed,
 		DependsOn:    deps,

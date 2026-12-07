@@ -412,7 +412,7 @@ func TestBuildRejectsUndeclaredManifestParam(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:     map[string]projecttype.Param{"config_path": {Default: "pyproject.toml"}},
 			Targets:    map[string]projecttype.Target{"build": {Steps: []string{"echo ok"}}},
 			WorkingDir: projecttype.WorkingDirProject,
@@ -436,7 +436,7 @@ func TestExecuteRendersStepsWithOverrides(t *testing.T) {
 	}
 	greetingType := func() *projecttype.ProjectType {
 		return &projecttype.ProjectType{
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:     map[string]projecttype.Param{"greeting": {Default: "hello"}},
 			Targets:    map[string]projecttype.Target{"build": {Steps: []string{`echo '{{.greeting}} world'`}}},
 			WorkingDir: projecttype.WorkingDirProject,
@@ -493,7 +493,7 @@ func TestExecuteEnvPrecedence(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:      map[string]projecttype.Param{"config_path": {Default: "pyproject.toml"}},
 			Environment: map[string]string{"MOCK_LEVEL": "type", "TEMPLATE_VAR": "cfg={{.config_path}}"},
 			Targets:     typedTargets(map[string][]string{"build": {"echo ok"}}),
@@ -547,7 +547,7 @@ func TestExecuteRealShellEnv(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:      map[string]projecttype.Param{"suffix": {Default: "ok"}},
 			Environment: map[string]string{"EXTRA": "type-layer", "TEMPLATED": "cfg-{{.suffix}}"},
 			Targets: typedTargets(map[string][]string{
@@ -589,7 +589,7 @@ func TestExecuteParamValueUsesComputedVars(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:     map[string]projecttype.Param{"config_path": {Default: "pyproject.toml"}},
 			Targets:    typedTargets(map[string][]string{"build": {`cat '{{.config_path}}'`}, "info": {`echo {{.SMITH_PROJECT_DIR}}`}}),
 			WorkingDir: projecttype.WorkingDirProject,
@@ -622,7 +622,7 @@ func TestExecuteEnvUsesParamsAndComputedVars(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:     map[string]projecttype.Param{"config_path": {Default: "pyproject.toml"}},
 			Targets:    map[string]projecttype.Target{"build": {Steps: []string{"echo ok"}}},
 			WorkingDir: projecttype.WorkingDirProject,
@@ -653,7 +653,7 @@ func TestBuildPhaseARejectsParamReferencingParam(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params: map[string]projecttype.Param{
 				"config_path": {Default: "pyproject.toml"},
 				"base_dir":    {Default: "."},
@@ -680,7 +680,7 @@ func TestBuildPhaseARejectsUnknownVar(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:     map[string]projecttype.Param{"config_path": {Default: "pyproject.toml"}},
 			Targets:    map[string]projecttype.Target{"build": {Steps: []string{"echo ok"}}},
 			WorkingDir: projecttype.WorkingDirProject,
@@ -711,7 +711,7 @@ func TestAttachmentClosureAndComputedVars(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"python": {
-			Name: "repo/uv/workspace", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "repo/uv/workspace", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Params:     map[string]projecttype.Param{"extras": {Default: "dev"}},
 			Targets:    typedTargets(map[string][]string{"setup": {"echo setup {{.extras}} {{.SMITH_PROJECT}} {{.SMITH_PROJECT_DIR}}"}, "fetch": {"echo fetch"}}),
 			DependsOn:  map[string][]string{"setup": {"fetch"}},
@@ -758,7 +758,7 @@ func TestAttachmentRealShell(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"python": {
-			Name: "repo/uv/workspace", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "repo/uv/workspace", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Environment: map[string]string{"LAYER": "type"},
 			Targets: typedTargets(map[string][]string{
 				// SMITH_PROJECT_DIR is template-only (not an env var), so it
@@ -798,14 +798,14 @@ func TestExecuteMultiTypeOwnerDirs(t *testing.T) {
 	}
 	typesRoot := "/repo/.smith/types"
 	buildType := &projecttype.ProjectType{
-		Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+		Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 		Targets: typedTargets(map[string][]string{
 			"build": {"echo build {{.SMITH_TYPE_DIR}}"},
 		}),
 		WorkingDir: projecttype.WorkingDirProject,
 	}
 	docsType := &projecttype.ProjectType{
-		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []string{"sh"},
+		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 		Targets: typedTargets(map[string][]string{
 			"docs": {"echo docs {{.SMITH_TYPE_DIR}}"},
 		}),
@@ -855,13 +855,13 @@ func TestResolveParamsOwnerDirPhaseA(t *testing.T) {
 		"output_dir":  "{{.SMITH_TYPE_DIR}}/site",           // owned by docs
 	}
 	libType := &projecttype.ProjectType{
-		Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+		Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 		Params:     map[string]projecttype.Param{"config_path": {Default: "pyproject.toml"}},
 		Targets:    typedTargets(map[string][]string{"build": {"echo b"}}),
 		WorkingDir: projecttype.WorkingDirProject,
 	}
 	docsType := &projecttype.ProjectType{
-		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []string{"sh"},
+		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 		Params:     map[string]projecttype.Param{"output_dir": {Default: "docs"}},
 		Targets:    typedTargets(map[string][]string{"docs": {"echo d"}}),
 		WorkingDir: projecttype.WorkingDirProject,
@@ -910,7 +910,7 @@ func TestExecuteMultiTypeDependsOnWithinOwningType(t *testing.T) {
 		mkProjectTypes("libs/alpha", "alpha", []string{"mock/std/lib@1", "mock/std/docs@1"}),
 	}
 	libType := &projecttype.ProjectType{
-		Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+		Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 		Targets: typedTargets(map[string][]string{
 			"build": {"echo lib-build"},
 			"test":  {"echo lib-test"},
@@ -919,7 +919,7 @@ func TestExecuteMultiTypeDependsOnWithinOwningType(t *testing.T) {
 		WorkingDir: projecttype.WorkingDirProject,
 	}
 	docsType := &projecttype.ProjectType{
-		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []string{"sh"},
+		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 		Targets:    typedTargets(map[string][]string{"docs": {"echo docs"}}),
 		WorkingDir: projecttype.WorkingDirProject,
 	}
@@ -952,13 +952,13 @@ func TestPlanTypeRefs(t *testing.T) {
 	}
 	types := map[string]*projecttype.ProjectType{
 		"alpha": {
-			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []string{"sh"},
+			Name: "mock/std/lib", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 			Targets:    typedTargets(map[string][]string{"build": {"echo a"}}),
 			WorkingDir: projecttype.WorkingDirProject,
 		},
 	}
 	docsType := &projecttype.ProjectType{
-		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []string{"sh"},
+		Name: "mock/std/docs", Version: 1, Description: "x", Tools: []projecttype.Tool{{Name: "sh"}},
 		Targets:    typedTargets(map[string][]string{"docs": {"echo d"}}),
 		WorkingDir: projecttype.WorkingDirProject,
 	}

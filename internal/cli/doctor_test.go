@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cliwright/smith/internal/config"
+	"github.com/cliwright/smith/internal/projecttype"
 	"github.com/cliwright/smith/internal/typeref"
 )
 
@@ -45,10 +46,12 @@ func TestDoctorHealthy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("doctor: %v\noutput:\n%s", err, out)
 	}
-	want := `cookiecutter  fake-cc 1.0  needed by: repo
-python  python 3.12  needed by: alpha
-smith-test-widget  widget 2.0  needed by: beta
-uv  uv 0.4  needed by: alpha, repo:python
+	want := `toolchain:
+  ✓ cookiecutter       fake-cc 1.0  (repo)
+  ✓ python             python 3.12  (alpha)
+  ✓ smith-test-widget  widget 2.0   (beta)
+  ✓ uv                 uv 0.4       (alpha, repo:python)
+
 doctor: 4 ok, 0 missing
 `
 	if out != want {
@@ -70,11 +73,12 @@ func TestDoctorMissingToolIsUnhealthy(t *testing.T) {
 	if !errors.Is(err, errUnhealthy) {
 		t.Fatalf("doctor error = %v, want errUnhealthy\noutput:\n%s", err, out)
 	}
-	want := `cookiecutter  fake-cc 1.0  needed by: repo
-python  python 3.12  needed by: alpha
-uv  uv 0.4  needed by: alpha, repo:python
-missing:
-smith-test-widget  needed by: beta
+	want := `toolchain:
+  ✓ cookiecutter       fake-cc 1.0  (repo)
+  ✓ python             python 3.12  (alpha)
+  ✗ smith-test-widget  missing      (beta)
+  ✓ uv                 uv 0.4       (alpha, repo:python)
+
 doctor: 3 ok, 1 missing
 `
 	if out != want {
@@ -97,8 +101,8 @@ func TestDoctorVersionProbeFallsBackToUnknown(t *testing.T) {
 		t.Fatalf("doctor: %v", err)
 	}
 	for _, want := range []string{
-		"python  version unknown  needed by: alpha",
-		"uv  version unknown  needed by: alpha, repo:python",
+		"version unknown  (alpha)",
+		"version unknown  (alpha, repo:python)",
 		"doctor: 4 ok, 0 missing",
 	} {
 		if !strings.Contains(out, want) {
@@ -133,7 +137,7 @@ func TestDoctorUnloadableTypeIsAFinding(t *testing.T) {
 		t.Errorf("output missing the unloadable-type finding:\n%s", out)
 	}
 	// The rest was still checked.
-	if !strings.Contains(out, "smith-test-widget  widget 2.0  needed by: beta") ||
+	if !strings.Contains(out, "✓ smith-test-widget  widget 2.0   (beta)") ||
 		!strings.Contains(out, "doctor: 3 ok, 0 missing, 1 warning(s)") {
 		t.Errorf("output missing continued checks or summary:\n%s", out)
 	}
@@ -203,7 +207,7 @@ func TestDoctorUntrustedTypeIsAFinding(t *testing.T) {
 		}
 	}
 	// The untrusted type's tools were still checked.
-	if !strings.Contains(out, "smith-test-widget  widget 2.0  needed by: beta") {
+	if !strings.Contains(out, "✓ smith-test-widget  widget 2.0") || !strings.Contains(out, "(beta)") {
 		t.Errorf("output missing the continued tool check:\n%s", out)
 	}
 }
@@ -274,5 +278,41 @@ func TestDoctorPrintsLoadErrors(t *testing.T) {
 	}
 	if !strings.Contains(out, "Error: ") || !strings.Contains(out, "images/ingot/smith.yml") {
 		t.Errorf("operational error must be printed, got:\n%s", out)
+	}
+}
+
+// TestDoctorUsesTypeVersionProbes: a type's explicit tool probe — command
+// override plus version_pattern — drives doctor's version column; a bare
+// tool name keeps the default "<name> --version" probe.
+func TestDoctorUsesTypeVersionProbes(t *testing.T) {
+	repo := t.TempDir()
+	writeDispatchRepo(t, repo, map[string]manifestSpec{
+		"libs/alpha": {name: "alpha", typ: "mock/std/lib@1"},
+	}, map[string]typeSpec{
+		"mock/std/lib@1": {
+			targets: map[string][]string{"build": {"echo build"}},
+			toolsFull: []projecttype.Tool{
+				{Name: "python"},
+				{Name: "go", Command: "go version", Pattern: `version go(\S+)`},
+			},
+		},
+	})
+	makeFakeTools(t, map[string]string{
+		// Default probe: <name> --version; first output line is reported.
+		"python": `echo "Python 3.12.1"`,
+		// The command override must win: fail for anything but "version".
+		"go": `[ "$1" = "version" ] && echo "go version go1.27.3 darwin/arm64" || exit 1`,
+	})
+	t.Chdir(repo)
+
+	out, err := run(t, "doctor")
+	if err != nil {
+		t.Fatalf("doctor: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "✓ go      1.27.3") {
+		t.Errorf("output missing the pattern-extracted go version:\n%s", out)
+	}
+	if !strings.Contains(out, "✓ python  Python 3.12.1") {
+		t.Errorf("output missing the default-probe python version:\n%s", out)
 	}
 }

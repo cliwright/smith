@@ -75,9 +75,11 @@ type typeSpec struct {
 	deps    map[string][]string
 	wd      projecttype.WorkingDir
 	tools   []string
-	env     map[string]string // type-level environment entries
-	params  map[string]projecttype.Param
-	files   map[string]string // extra files packed into the installed ingot (e.g. help/*.md)
+	// toolsFull overrides tools with typed entries (probe config) when set.
+	toolsFull []projecttype.Tool
+	env       map[string]string // type-level environment entries
+	params    map[string]projecttype.Param
+	files     map[string]string // extra files packed into the installed ingot (e.g. help/*.md)
 }
 
 // writeDispatchRepo builds an initialized repo with the given manifests and
@@ -124,11 +126,18 @@ func writeDispatchRepo(t *testing.T, repo string, manifests map[string]manifestS
 		if tools == nil {
 			tools = []string{"sh"}
 		}
+		toolList := make([]projecttype.Tool, len(tools))
+		for i, name := range tools {
+			toolList[i] = projecttype.Tool{Name: name}
+		}
+		if ts.toolsFull != nil {
+			toolList = ts.toolsFull
+		}
 		pt := &projecttype.ProjectType{
 			Name:        ref.Name,
 			Version:     ref.Version,
 			Description: "test type",
-			Tools:       tools,
+			Tools:       toolList,
 			WorkingDir:  ts.wd,
 			Targets:     targetsFromSteps(ts.targets, ts.descs),
 			DependsOn:   ts.deps,
@@ -335,8 +344,8 @@ func TestNsListProjects(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
-		if out != "alpha\nbeta\n" {
-			t.Errorf("%v output = %q, want alpha/beta", args, out)
+		if out != "Projects in libs:\n  alpha\n  beta\n" {
+			t.Errorf("%v output = %q, want headed alpha/beta", args, out)
 		}
 	}
 }
@@ -656,8 +665,8 @@ func TestRepoListsAttachments(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
-		if out != "python\n" {
-			t.Errorf("%v output = %q, want the attachment alias", args, out)
+		if out != "Repo targets:\n  python  -- repo/uv/workspace@1\n" {
+			t.Errorf("%v output = %q, want the headed attachment alias", args, out)
 		}
 	}
 }
@@ -835,8 +844,8 @@ func TestRepoReservedNamespaceShadowsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("repo: %v", err)
 	}
-	if out != "python\n" {
-		t.Errorf("output = %q, want attachments (synthetic namespace wins)", out)
+	if out != "Repo targets:\n  python  -- repo/uv/workspace@1\n" {
+		t.Errorf("output = %q, want headed attachments (synthetic namespace wins)", out)
 	}
 }
 
@@ -1154,8 +1163,8 @@ func TestCrispyProjectWinsOverNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("libs: %v", err)
 	}
-	if out != "alpha\nlibs\n" {
-		t.Errorf("namespace listing = %q, want alpha/libs", out)
+	if out != "Projects in libs:\n  alpha\n  libs\n" {
+		t.Errorf("namespace listing = %q, want headed alpha/libs", out)
 	}
 }
 

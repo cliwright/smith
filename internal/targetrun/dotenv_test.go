@@ -42,7 +42,7 @@ func buildDotenvPlan(t *testing.T, repo string, projectDotenv bool, typeEnv, man
 		Name:        "mock/std/lib",
 		Version:     1,
 		Description: "x",
-		Tools:       []string{"sh"},
+		Tools:       []projecttype.Tool{{Name: "sh"}},
 		Environment: typeEnv,
 		Targets:     map[string]projecttype.Target{"build": {Steps: []string{"echo ok"}}},
 		WorkingDir:  projecttype.WorkingDirRepo,
