@@ -16,15 +16,15 @@ you declare in `.smith/repo.yml`:
 workspace:
   project_roots:
     - libs
-    - tools
-    - services
-    - images
+    - path: tools
+      description: repo tooling (CLIs, generators)
 ```
 
 `smith init` seeds the conventional set. `smith new` appends a root when
 it scaffolds a project outside the declared ones. A listed root that does
 not exist is skipped, so you can share one config across repos with
-different layouts.
+different layouts. Each entry is either a bare path or a mapping with an
+optional one-line `description` shown by `smith list`.
 
 While walking a root, Smith skips the usual build and cache directories:
 `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `.tox`,

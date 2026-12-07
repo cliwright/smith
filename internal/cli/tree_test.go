@@ -51,7 +51,7 @@ func projectWithDeps(dir, name, typ string, deps ...string) discovery.Project {
 
 func TestRenderTree(t *testing.T) {
 	cfg := &config.RepoConfig{
-		Workspace: config.Workspace{ProjectRoots: []string{"libs", "services", "tools"}},
+		Workspace: config.Workspace{ProjectRoots: []config.ProjectRoot{{Path: "libs"}, {Path: "services"}, {Path: "tools"}}},
 	}
 	projects := []discovery.Project{
 		project("libs/my-lib", "my-lib", "python/astral/lib@1"),
@@ -82,7 +82,7 @@ func TestRenderTree(t *testing.T) {
 // same dependency declared twice (sugar + explicit) renders exactly once.
 func TestRenderTreeDependencies(t *testing.T) {
 	cfg := &config.RepoConfig{
-		Workspace: config.Workspace{ProjectRoots: []string{"libs"}},
+		Workspace: config.Workspace{ProjectRoots: []config.ProjectRoot{{Path: "libs"}}},
 	}
 	spam := discovery.Project{
 		Dir: "libs/spam",
@@ -118,7 +118,7 @@ func TestRenderTreeDependencies(t *testing.T) {
 // TestRenderTreeMultiDeps covers several dependencies: sorted, comma-joined.
 func TestRenderTreeMultiDeps(t *testing.T) {
 	cfg := &config.RepoConfig{
-		Workspace: config.Workspace{ProjectRoots: []string{"libs"}},
+		Workspace: config.Workspace{ProjectRoots: []config.ProjectRoot{{Path: "libs"}}},
 	}
 	projects := []discovery.Project{
 		project("libs/auth", "auth", "python/astral/lib@1"),
@@ -146,7 +146,7 @@ func TestRenderTreeMultiDeps(t *testing.T) {
 // attachment alias annotated with its type, after the directory roots.
 func TestRenderTreeRepoTargets(t *testing.T) {
 	cfg := &config.RepoConfig{
-		Workspace: config.Workspace{ProjectRoots: []string{"libs"}},
+		Workspace: config.Workspace{ProjectRoots: []config.ProjectRoot{{Path: "libs"}}},
 		RepoTargets: map[string]config.RepoTarget{
 			"python": {Type: "repo/uv/workspace@1"},
 		},
@@ -173,7 +173,7 @@ func TestRenderTreeRepoTargets(t *testing.T) {
 
 func TestRenderTreeProjectAtRoot(t *testing.T) {
 	cfg := &config.RepoConfig{
-		Workspace: config.Workspace{ProjectRoots: []string{"libs"}},
+		Workspace: config.Workspace{ProjectRoots: []config.ProjectRoot{{Path: "libs"}}},
 	}
 	projects := []discovery.Project{
 		project("libs", "libs", "python/astral/lib@1"),
@@ -456,7 +456,7 @@ func TestOutputChannels(t *testing.T) {
 // before (no join noise).
 func TestRenderTreeMultiTypeAnnotation(t *testing.T) {
 	cfg := &config.RepoConfig{
-		Workspace: config.Workspace{ProjectRoots: []string{"libs"}},
+		Workspace: config.Workspace{ProjectRoots: []config.ProjectRoot{{Path: "libs"}}},
 	}
 	multi := discovery.Project{
 		Dir: "libs/stacked",

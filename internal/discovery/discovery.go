@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -76,7 +75,10 @@ func FindProjects(repoRoot string, cfg *config.RepoConfig) ([]Project, error) {
 	var projects []Project
 	seen := map[string]string{} // project name -> relative dir
 
-	roots := slices.Clone(cfg.Workspace.ProjectRoots)
+	roots := make([]string, 0, len(cfg.Workspace.ProjectRoots))
+	for _, entry := range cfg.Workspace.ProjectRoots {
+		roots = append(roots, entry.Path)
+	}
 	sort.Strings(roots)
 
 	for _, root := range roots {

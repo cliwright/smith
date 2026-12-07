@@ -41,8 +41,12 @@ func TestInitFreshDir(t *testing.T) {
 	if cfg.Name != filepath.Base(dir) {
 		t.Errorf("repo name = %q, want directory basename %q", cfg.Name, filepath.Base(dir))
 	}
-	if !slices.Equal(cfg.Workspace.ProjectRoots, []string{"libs", "tools", "services", "images"}) {
-		t.Errorf("project_roots = %v", cfg.Workspace.ProjectRoots)
+	paths := make([]string, len(cfg.Workspace.ProjectRoots))
+	for i, r := range cfg.Workspace.ProjectRoots {
+		paths[i] = r.Path
+	}
+	if !slices.Equal(paths, []string{"libs", "tools", "services", "images"}) {
+		t.Errorf("project_roots = %v", paths)
 	}
 	if len(cfg.Tools) != 0 {
 		t.Errorf("tools = %v, want none seeded (jig needs no external tool)", cfg.Tools)
@@ -65,7 +69,7 @@ func TestInitFreshDir(t *testing.T) {
 	}
 
 	// The default registry is the public index, seeded explicitly.
-	if len(cfg.Registries) != 1 || cfg.Registries[0].Types.Index != "https://registry.cliwright.dev/registry.json" {
+	if len(cfg.Registries) != 1 || cfg.Registries[0].Types.Index != "https://smith.registry.cliwright.dev/registry.json" {
 		t.Errorf("Registries = %+v, want the cliwright index registry", cfg.Registries)
 	}
 

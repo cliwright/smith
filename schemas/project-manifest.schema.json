@@ -18,6 +18,11 @@
       "pattern": "^[a-z][a-z0-9-]*$",
       "minLength": 1
     },
+    "description": {
+      "description": "One-line purpose statement for the project — what it is, so list views and agents can say why it exists without reading the type. Shown by smith <name> --description.",
+      "type": "string",
+      "minLength": 1
+    },
     "type": {
       "description": "Project type ref(s) from the registry: language/flavor/kind@version. A single ref may be written as a bare string (sugar); several refs compose the project from multiple types, which then must declare disjoint targets, params, and environment keys (enforced by smith at load). DEPRECATED array form: prefer one main type plus 'include' for attached capability types.",
       "oneOf": [

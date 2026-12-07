@@ -57,6 +57,7 @@ type manifestSpec struct {
 	dotenv   bool // opt the project into dotenv loading (smith.yml dotenv: true)
 	params   map[string]string
 	includes map[string]includeSpec // namespace → attached capability type
+	desc     string                 // optional description: line, rendered when set
 }
 
 // includeSpec is one fixture include entry: the type ref plus scoped
@@ -247,6 +248,9 @@ func (s manifestSpec) refs() []string {
 func renderManifest(spec manifestSpec) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "version: 1\nname: %s\n", spec.name)
+	if spec.desc != "" {
+		fmt.Fprintf(&b, "description: %q\n", spec.desc)
+	}
 	if len(spec.types) > 0 {
 		b.WriteString("type:\n")
 		for _, ref := range spec.types {
@@ -346,8 +350,8 @@ func TestNsListTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("libs alpha list: %v", err)
 	}
-	if out != "build\ntest\n" {
-		t.Errorf("targets = %q, want build/test sorted", out)
+	if out != "\n -- alpha --\n\ntargets:\n  build\n  test\n" {
+		t.Errorf("targets = %q, want bannered build/test sorted", out)
 	}
 }
 
@@ -455,7 +459,7 @@ func TestTargetWinsOverProjectName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("libs test list: %v", err)
 	}
-	if out != "build\ntest\n" {
+	if out != "\n -- test --\n\ntargets:\n  build\n  test\n" {
 		t.Errorf("targets of project test = %q", out)
 	}
 }
@@ -669,8 +673,8 @@ func TestRepoListsAttachmentTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("repo python: %v", err)
 	}
-	if out != "clean\nsetup\n" {
-		t.Errorf("targets = %q, want clean/setup sorted", out)
+	if out != "\n -- python --\n\ntargets:\n  clean\n  setup\n" {
+		t.Errorf("targets = %q, want bannered clean/setup sorted", out)
 	}
 
 	// "list" is reserved in target position, mirroring project namespaces.
@@ -678,8 +682,8 @@ func TestRepoListsAttachmentTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("repo python list: %v", err)
 	}
-	if out != "clean\nsetup\n" {
-		t.Errorf("targets via list = %q, want clean/setup sorted", out)
+	if out != "\n -- python --\n\ntargets:\n  clean\n  setup\n" {
+		t.Errorf("targets via list = %q, want bannered clean/setup sorted", out)
 	}
 }
 
@@ -861,7 +865,7 @@ func TestNsListTargetsAnnotatedWithDescriptions(t *testing.T) {
 	}
 	// Described targets pad to a common column and carry " -- description";
 	// bare targets stay single-column.
-	want := "build -- build the wheel\nclean\nlint  -- run the ruff linter\n"
+	want := "\n -- alpha --\n\ntargets:\n  build -- build the wheel\n  clean\n  lint  -- run the ruff linter\n"
 	if out != want {
 		t.Errorf("listing = %q, want %q", out, want)
 	}
@@ -895,7 +899,7 @@ func TestNsListTargetsMultiTypeGroupsByType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("libs alpha list: %v\noutput:\n%s", err, out)
 	}
-	want := "mock/std/lib@1\n\nbuild\ntest\n\nmock/std/docs@1\n\ndocs -- build the docs\n"
+	want := "\n -- alpha --\n\ntargets:\n  mock/std/lib@1:\n    build\n    test\n\n  mock/std/docs@1:\n    docs -- build the docs\n"
 	if out != want {
 		t.Errorf("multi-type listing = %q, want %q", out, want)
 	}
@@ -908,8 +912,8 @@ func TestNsListTargetsMultiTypeGroupsByType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("single-type list: %v", err)
 	}
-	if out != "build\ntest\n" {
-		t.Errorf("single-type listing = %q, want flat build/test", out)
+	if out != "\n -- alpha --\n\ntargets:\n  build\n  test\n" {
+		t.Errorf("single-type listing = %q, want bannered build/test", out)
 	}
 }
 
@@ -1081,8 +1085,8 @@ func TestCrispyListTargetsMatchesNsForm(t *testing.T) {
 			t.Errorf("%v = %q, want ns-form output %q", args, got, out)
 		}
 	}
-	if out != "build\ntest\n" {
-		t.Errorf("ns-form listing = %q, want build/test", out)
+	if out != "\n -- alpha --\n\ntargets:\n  build\n  test\n" {
+		t.Errorf("ns-form listing = %q, want bannered build/test", out)
 	}
 }
 
@@ -1226,8 +1230,8 @@ func TestCrispyBareProjectNameListsTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if out != "test\n" {
-		t.Errorf("output = %q, want the project build's target listing", out)
+	if out != "\n -- build --\n\ntargets:\n  test\n" {
+		t.Errorf("output = %q, want the project build's bannered target listing", out)
 	}
 }
 
@@ -1257,8 +1261,8 @@ func TestCrispyCommandWordShadowedBySubcommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("libs tree list: %v", err)
 	}
-	if out != "build\n" {
-		t.Errorf("targets = %q, want build", out)
+	if out != "\n -- tree --\n\ntargets:\n  build\n" {
+		t.Errorf("targets = %q, want bannered build", out)
 	}
 }
 
@@ -1293,7 +1297,7 @@ func TestCrispyMultiType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("alpha list: %v", err)
 	}
-	want := "mock/std/lib@1\n\nbuild\ntest\n\nmock/std/docs@1\n\ndocs -- build the docs\n"
+	want := "\n -- alpha --\n\ntargets:\n  mock/std/lib@1:\n    build\n    test\n\n  mock/std/docs@1:\n    docs -- build the docs\n"
 	if out != want {
 		t.Errorf("multi-type listing = %q, want %q", out, want)
 	}
@@ -1346,8 +1350,8 @@ func TestCrispyRootLevelProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rootproj list: %v", err)
 	}
-	if out != "build\n" {
-		t.Errorf("targets = %q, want build", out)
+	if out != "\n -- rootproj --\n\ntargets:\n  build\n" {
+		t.Errorf("targets = %q, want bannered build", out)
 	}
 
 	// The bare 1-arg form lists its targets too (no project declares a
@@ -1356,8 +1360,8 @@ func TestCrispyRootLevelProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rootproj: %v", err)
 	}
-	if out != "build\n" {
-		t.Errorf("bare listing = %q, want build", out)
+	if out != "\n -- rootproj --\n\ntargets:\n  build\n" {
+		t.Errorf("bare listing = %q, want bannered build", out)
 	}
 }
 
@@ -1399,7 +1403,7 @@ func TestNsDottedTargetNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if out != "env.get -- read an env value\nenv.put\n" {
+	if out != "\n -- psi --\n\ntargets:\n  env.get -- read an env value\n  env.put\n" {
 		t.Errorf("listing = %q", out)
 	}
 

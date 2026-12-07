@@ -46,8 +46,12 @@ func TestLoad(t *testing.T) {
 					t.Errorf("Tools = %v", cfg.Tools)
 				}
 				wantRoots := []string{"libs", "tools", "services", "images", "infra"}
-				if !slices.Equal(cfg.Workspace.ProjectRoots, wantRoots) {
-					t.Errorf("ProjectRoots = %v, want %v", cfg.Workspace.ProjectRoots, wantRoots)
+				paths := make([]string, len(cfg.Workspace.ProjectRoots))
+				for i, r := range cfg.Workspace.ProjectRoots {
+					paths[i] = r.Path
+				}
+				if !slices.Equal(paths, wantRoots) {
+					t.Errorf("ProjectRoots = %v, want %v", paths, wantRoots)
 				}
 			},
 		},
@@ -306,7 +310,7 @@ func TestSaveFreshConfig(t *testing.T) {
 		Registries: []Registry{
 			{Name: "cliwright", Types: Source{Path: "../types"}, Templates: Source{Path: "../templates"}},
 		},
-		Workspace: Workspace{ProjectRoots: []string{"libs"}},
+		Workspace: Workspace{ProjectRoots: []ProjectRoot{{Path: "libs"}}},
 	}
 	path := filepath.Join(t.TempDir(), "repo.yml")
 	if err := Save(path, fresh); err != nil {

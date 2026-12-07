@@ -8,7 +8,7 @@ registries:
   - name: local
     types:     { path: types }        # a registry tree inside this repo
   - name: cliwright
-    types:     { index: https://registry.cliwright.dev/registry.json }
+    types:     { index: https://smith.registry.cliwright.dev/registry.json }
 ```
 
 A path-backed (local) registry may additionally carry a `templates` source

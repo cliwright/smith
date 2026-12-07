@@ -35,6 +35,10 @@ type Manifest struct {
 	Types     TypeRefs          `json:"type" yaml:"type"`
 	DependsOn []Dependency      `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
 	Params    map[string]string `json:"params,omitempty" yaml:"params,omitempty"`
+	// Description is a one-line purpose statement — what the project is, so
+	// list views and agents can say why it exists without reading the type.
+	// Shown by smith <name> --description.
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	// Environment extras for this project's target steps; values are Go
 	// templates over the merged params.
 	Environment map[string]string `json:"environment,omitempty" yaml:"environment,omitempty"`

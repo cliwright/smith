@@ -83,7 +83,54 @@ func (s Source) IsZero() bool {
 
 // Workspace declares where smith looks for projects.
 type Workspace struct {
-	ProjectRoots []string `json:"project_roots" yaml:"project_roots"`
+	ProjectRoots []ProjectRoot `json:"project_roots" yaml:"project_roots"`
+}
+
+// ProjectRoot is one workspace entry: a directory smith traverses for
+// projects, plus an optional one-line description shown by smith list. The
+// sugar string form ("- tools") and the explicit mapping form both decode
+// into this type; an entry with no description marshals back as the sugar
+// string.
+type ProjectRoot struct {
+	Path        string `json:"path" yaml:"path"`
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+}
+
+// UnmarshalYAML accepts either the sugar scalar form (a bare path) or the
+// explicit mapping form (path plus description).
+func (pr *ProjectRoot) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		if value.Tag != "!!str" {
+			return fmt.Errorf("project root must be a path or a mapping, got %s", value.ShortTag())
+		}
+		pr.Path = value.Value
+		return nil
+	}
+	var raw struct {
+		Path        string `yaml:"path"`
+		Description string `yaml:"description,omitempty"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return fmt.Errorf("project root: %w", err)
+	}
+	if raw.Path == "" {
+		return fmt.Errorf("project root mapping must carry a path")
+	}
+	pr.Path = raw.Path
+	pr.Description = raw.Description
+	return nil
+}
+
+// MarshalYAML emits the sugar scalar form when the root carries no
+// description, and the explicit mapping form otherwise.
+func (pr ProjectRoot) MarshalYAML() (any, error) {
+	if pr.Description == "" {
+		return pr.Path, nil
+	}
+	return struct {
+		Path        string `yaml:"path"`
+		Description string `yaml:"description,omitempty"`
+	}{pr.Path, pr.Description}, nil
 }
 
 // Load reads path, parses it, validates it against the embedded repo-config

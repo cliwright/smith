@@ -156,7 +156,7 @@ func TestNsIncludeListGroups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	want := "build\ntest\n\nchangelog (mock/git-cliff/repo@1)\n\nchangelog.build -- generate the changelog\nchangelog.release\n"
+	want := "\n -- alpha --\n\ntargets:\n  build\n  test\n\n  changelog (mock/git-cliff/repo@1):\n    changelog.build -- generate the changelog\n    changelog.release\n"
 	if out != want {
 		t.Errorf("list output:\n%q\nwant:\n%q", out, want)
 	}

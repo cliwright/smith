@@ -7,6 +7,10 @@ version: 1
 # the repository; Smith fails discovery on duplicate names.
 name: smith
 
+# Optional. One-line purpose statement — shown by smith --description and
+# list views.
+description: The smith CLI — a language-agnostic monorepo build tool
+
 # Required. Project type from the registry, pinned to a version.
 type: go/std/tool@1
 params:

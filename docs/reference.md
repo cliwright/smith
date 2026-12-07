@@ -17,7 +17,9 @@
 
 | Command | What it does |
 |---|---|
-| `smith list` | Print the declared namespaces (project roots) plus the reserved `repo`. |
+| `smith list` | Print the declared namespaces (project roots) plus the reserved `repo`, under a "Project directories:" heading, each annotated `name -- description` from the root's optional `description:` key in repo.yml. |
+| `smith list --projects` / `-p` | Print every discovered project, sorted, annotated with its smith.yml `description:` when set. Cheap discovery only. |
+| `smith list --all` | Print every target in the workspace as `name:target` lines (grep-able index; machine-plain). Resolves types; needs a synced lock. |
 | `smith tree` | Print the discovered repo: roots, projects, type refs, dependencies. |
 | `smith tree --show-deps` | Add a `Dependencies:` section with one line per `depends_on` entry. |
 | `smith types` | List installed types with lock and trust status: `[pinned / not pinned / hash mismatch — run smith sync, trusted / untrusted / stale]`. |
@@ -51,7 +53,7 @@ All run commands accept `--env <name>` and `--context`.
 
 | Command | What it does |
 |---|---|
-| `smith <name>` | List one project's targets (`name -- description` lines). |
+| `smith <name>` | List one project's targets: a ` -- name - description -- ` banner (smith.yml `description:`, bold on a terminal) then a `targets:` section with indented `name -- description` lines. |
 | `smith <name> <target>` | Run a target on one project, dependencies first. Works with or without the namespace: `smith libs auth test` ≡ `smith auth test`. |
 | `smith <name> help` / `smith <name> <target> help` | Show generated help (variables, rendered steps) plus the type's `help/*.md`, via `glow` and a pager when available. |
 | `smith <ns> <target>` | Run a target on every project in the namespace that declares it; others are skipped and reported. |
@@ -74,9 +76,10 @@ All run commands accept `--env <name>` and `--context`.
 |---|---|
 | `--env <name>` | Select the environment. Beats `$SMITH_ENV` and `smith_env.default`. |
 | `--context` | Show the resolved environment for the addressed scope. |
-| `--parallel N` | Accepted for future use; today Smith warns and runs serially. |
+| `--parallel N` | Accepted for future use; today Smith warns and runs serially. Long form only. |
 | `--force`, `-f` | Bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache). On `smith sync` the flag is a local flag — clean-slate re-fetch — and shadows this meaning. |
 | `--silent` | Suppress the `$ command` echo of each step; headers, status lines, and step output are unaffected. |
+| `--description`, `-d` | Print the addressed project's `description:` from its smith.yml (`smith <name> -d` or `smith <ns> <name> -d`). |
 
 ## Run output
 

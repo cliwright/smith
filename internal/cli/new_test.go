@@ -149,7 +149,11 @@ func projectRoots(t *testing.T, repo string) []string {
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	return cfg.Workspace.ProjectRoots
+	paths := make([]string, len(cfg.Workspace.ProjectRoots))
+	for i, r := range cfg.Workspace.ProjectRoots {
+		paths[i] = r.Path
+	}
+	return paths
 }
 
 func TestNewScaffoldsAndDeclaresRoot(t *testing.T) {

@@ -36,12 +36,14 @@ namespace's projects. See "smith help" for the full grammar.`,
 		// usage mistake, so never dump the command tree after one.
 		SilenceUsage: true,
 	}
-	root.PersistentFlags().IntP("parallel", "p", 1,
+	root.PersistentFlags().Int("parallel", 1,
 		"run N targets concurrently (default 1 = serial, deterministic output)")
 	root.PersistentFlags().BoolP("force", "f", false,
 		"bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache)")
 	root.PersistentFlags().Bool("silent", false,
 		"suppress the \"$ command\" echo of each step (headers, status lines, and step output are unaffected)")
+	root.PersistentFlags().BoolP("description", "d", false,
+		"print the addressed project's description (from its smith.yml) instead of running; takes a project: smith <name> --description or smith <ns> <name> --description")
 	root.PersistentFlags().String("env", "",
 		"select the environment: load dotenv/.<env>.env overlays and export SMITH_ENV to target steps (overrides $SMITH_ENV and repo.yml smith_env.default)")
 	root.PersistentFlags().Bool("context", false,
@@ -86,6 +88,7 @@ func dispatch(cmd *cobra.Command, args []string) error {
 	grammar, passthrough := splitPassthrough(cmd, args)
 	args = grammar
 	contextFlag, _ := cmd.Flags().GetBool("context")
+	descFlag, _ := cmd.Flags().GetBool("description")
 	if len(args) == 0 && !contextFlag {
 		return cmd.Help()
 	}
@@ -96,6 +99,9 @@ func dispatch(cmd *cobra.Command, args []string) error {
 	rc.cliArgs = joinPassthrough(passthrough)
 	if contextFlag {
 		return rc.dispatchContext(cmd, args)
+	}
+	if descFlag {
+		return rc.dispatchDescription(cmd, args)
 	}
 	// "repo" is a RESERVED namespace: the synthetic attachments namespace
 	// shadows any project_root directory literally named "repo".

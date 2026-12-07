@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -160,8 +159,15 @@ func runNew(cmd *cobra.Command, arg string) error {
 	// Success only: make sure the new root is declared, preserving comments.
 	// The "type" kind is the exception: a type source tree is not a project,
 	// so types/ never becomes a project root.
-	if kind != "type" && !slices.Contains(cfg.Workspace.ProjectRoots, root) {
-		cfg.Workspace.ProjectRoots = append(cfg.Workspace.ProjectRoots, root)
+	declared := false
+	for _, entry := range cfg.Workspace.ProjectRoots {
+		if entry.Path == root {
+			declared = true
+			break
+		}
+	}
+	if kind != "type" && !declared {
+		cfg.Workspace.ProjectRoots = append(cfg.Workspace.ProjectRoots, config.ProjectRoot{Path: root})
 		if err := config.Save(filepath.Join(repoRoot, cacheDirName, repoYMLName), cfg); err != nil {
 			return err
 		}

@@ -104,7 +104,7 @@ func renderTree(w io.Writer, repoName string, cfg *config.RepoConfig, projects [
 	}
 
 	for _, projectRoot := range cfg.Workspace.ProjectRoots {
-		insert(filepath.ToSlash(projectRoot))
+		insert(filepath.ToSlash(projectRoot.Path))
 	}
 	for i := range projects {
 		node := insert(projects[i].Dir)

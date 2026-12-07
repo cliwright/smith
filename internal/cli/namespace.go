@@ -101,10 +101,10 @@ func loadServices(repoRoot string, cfg *config.RepoConfig, projects []discovery.
 		projectNames[p.Manifest.Name] = true
 	}
 	for _, root := range cfg.Workspace.ProjectRoots {
-		if filepath.ToSlash(root) != servicesRootName {
+		if filepath.ToSlash(root.Path) != servicesRootName {
 			continue
 		}
-		dir := filepath.Join(repoRoot, filepath.FromSlash(root))
+		dir := filepath.Join(repoRoot, filepath.FromSlash(root.Path))
 		loaded, err := service.LoadDir(dir, projectNames)
 		if err != nil {
 			return nil, err
@@ -240,7 +240,7 @@ func (rc *repoContext) namespaces() []string {
 	seen := map[string]bool{}
 	var ns []string
 	for _, root := range rc.cfg.Workspace.ProjectRoots {
-		first := strings.Split(filepath.ToSlash(root), "/")[0]
+		first := strings.Split(filepath.ToSlash(root.Path), "/")[0]
 		if !seen[first] {
 			seen[first] = true
 			ns = append(ns, first)
@@ -444,6 +444,43 @@ func (rc *repoContext) dispatchAttachment(cmd *cobra.Command, att discovery.Proj
 		return err
 	}
 	return rc.executePlan(cmd, plan)
+}
+
+// dispatchDescription handles "smith <name> --description" and "smith <ns>
+// <name> --description": print the project's description from its smith.yml.
+// One argument reads as a project name (crispy addressing; a namespace wins
+// the same-name ambiguity exactly like the run path, so a bare namespace
+// reports unknown project). Two arguments are namespace + project name.
+// Anything else is an error. A project without a description says how to
+// add one; attachments (synthetic manifests) carry none and report the
+// same way.
+func (rc *repoContext) dispatchDescription(cmd *cobra.Command, args []string) error {
+	var p discovery.Project
+	var ok bool
+	switch len(args) {
+	case 1:
+		p, ok = projectByName(rc.projects, args[0])
+		if !ok {
+			p, ok = projectByName(rc.attachmentsList, args[0])
+		}
+		if !ok {
+			return fmt.Errorf("unknown project %q (see \"smith list --projects\")", args[0])
+		}
+	case 2:
+		p, ok = projectByName(rc.projectsIn(args[0]), args[1])
+		if !ok {
+			return unknownProjectError(args[0], args[1], rc.projectsIn(args[0]))
+		}
+	default:
+		return fmt.Errorf("--description takes a project: \"smith <name> --description\" or \"smith <ns> <name> --description\"")
+	}
+	if p.Manifest.Description == "" {
+		fmt.Fprintf(stdout(cmd), "%s has no description (add a description: to %s)\n",
+			p.Manifest.Name, filepath.Join(p.Dir, "smith.yml"))
+		return nil
+	}
+	fmt.Fprintln(stdout(cmd), p.Manifest.Description)
+	return nil
 }
 
 // projectNamespace is the namespace the namespace-free rewrite dispatches a
@@ -696,21 +733,26 @@ func unknownProjectError(ns, name string, nsProjects []discovery.Project) error 
 		name, ns, strings.Join(projectNames(nsProjects), ", "))
 }
 
-// listTargets prints the target names a project's types declare, annotated
-// with each target's short description when it carries one: names are padded
-// to a common column and described targets read "name -- description". A
-// single-type project lists flat; a multi-type project groups targets under
-// per-type "name@version" headings (blank-line separated), the padding rule
-// applied per section. Includes append one group per namespace — heading
-// "<namespace> (name@version)", targets carrying their <namespace>.<target>
-// names — after the main groups.
+// listTargets prints the target names a project's types declare as a roomy
+// view: a blank line, a " -- name - description -- " banner (name verbatim;
+// the description comes from the manifest's optional description: key and
+// is omitted when absent), a blank line, then a "targets:" section whose
+// entries are indented and annotated with each target's short description
+// when it carries one (names padded to a common column, described targets
+// read "name -- description"). A single-type project lists flat; a
+// multi-type project groups targets under per-type "name@version:"
+// headings (blank-line separated), the padding rule applied per section.
+// Includes append one group per namespace — heading "<namespace>
+// (name@version):", targets carrying their <namespace>.<target> names —
+// after the main groups. The banner is bold on a terminal, plain in pipes.
 func (rc *repoContext) listTargets(cmd *cobra.Command, p discovery.Project) error {
 	rt, err := rc.typeFor(p)
 	if err != nil {
 		return err
 	}
 	out := stdout(cmd)
-	listTypeTargets := func(t *projecttype.ProjectType) {
+	style := term.For(out)
+	listTypeTargets := func(t *projecttype.ProjectType, indent string) {
 		targets := sortedKeys(t.Targets)
 		width := 0
 		for _, name := range targets {
@@ -720,34 +762,32 @@ func (rc *repoContext) listTargets(cmd *cobra.Command, p discovery.Project) erro
 		}
 		for _, name := range targets {
 			if desc := t.Targets[name].Description; desc != "" {
-				fmt.Fprintf(out, "%-*s -- %s\n", width, name, desc)
+				fmt.Fprintf(out, "%s%-*s -- %s\n", indent, width, name, desc)
 			} else {
-				fmt.Fprintln(out, name)
+				fmt.Fprintf(out, "%s%s\n", indent, name)
 			}
 		}
 	}
-	groups := 0
+	banner := fmt.Sprintf("-- %s --", p.Manifest.Name)
+	if p.Manifest.Description != "" {
+		banner = fmt.Sprintf("-- %s - %s --", p.Manifest.Name, p.Manifest.Description)
+	}
+	fmt.Fprintf(out, "\n %s\n\ntargets:\n", style.Bold(banner))
 	if len(rt.Types) == 1 {
-		listTypeTargets(rt.Types[0])
-		groups++
+		listTypeTargets(rt.Types[0], "  ")
 	} else {
-		for _, t := range rt.Types {
-			if groups > 0 {
+		for i, t := range rt.Types {
+			if i > 0 {
 				fmt.Fprintln(out)
 			}
-			fmt.Fprintf(out, "%s@%d\n\n", t.Name, t.Version)
-			listTypeTargets(t)
-			groups++
+			fmt.Fprintf(out, "  %s@%d:\n", t.Name, t.Version)
+			listTypeTargets(t, "    ")
 		}
 	}
 	for _, ns := range sortedKeys(rt.Includes) {
-		if groups > 0 {
-			fmt.Fprintln(out)
-		}
 		t := rt.Includes[ns].Type
-		fmt.Fprintf(out, "%s (%s@%d)\n\n", ns, t.Name, t.Version)
-		listTypeTargets(t)
-		groups++
+		fmt.Fprintf(out, "\n  %s (%s@%d):\n", ns, t.Name, t.Version)
+		listTypeTargets(t, "    ")
 	}
 	return nil
 }

@@ -14,7 +14,7 @@ name: {{ printf "%q" .Name }}
 # path-backed (local) registry may keep a templates.path for `smith new`.
 registries:
   - name: cliwright
-    types:     { index: https://registry.cliwright.dev/registry.json }
+    types:     { index: https://smith.registry.cliwright.dev/registry.json }
 
 # Tools required to work in this repo, checked by `smith doctor` against PATH
 # (BYOT — Smith never installs anything). `smith sync` appends tools required
@@ -25,10 +25,15 @@ tools: []
 # Smith ONLY traverses these directories looking for smith.yml projects —
 # this is what avoids node_modules/.venv hell. Seeded with defaults by
 # `smith init`; `smith new` appends a root when it scaffolds somewhere not
-# already listed.
+# already listed. Each entry is either a bare path or a mapping with an
+# optional one-line description shown by `smith list`.
 workspace:
   project_roots:
-    - libs
-    - tools
-    - services
-    - images
+    - path: libs
+      description: shared libraries
+    - path: tools
+      description: repo tooling (CLIs, generators)
+    - path: services
+      description: deployable services
+    - path: images
+      description: container images
