@@ -15,12 +15,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cliwright/smith/internal/cache"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/dotenv"
 	"github.com/cliwright/smith/internal/projecttype"
 	"github.com/cliwright/smith/internal/runner"
+	"github.com/cliwright/smith/internal/term"
 )
 
 // Node is one unit of execution: a named target of a named project.
@@ -139,6 +141,13 @@ type Plan struct {
 	// hashes. See docs/specs/features/dirty-caching.md.
 	Cache *cache.Store
 	Force bool
+
+	// Output configuration, set by the caller before Execute. Style carries
+	// the terminal styling (zero value = plain output); Silent suppresses
+	// the per-step "$ command" echo (headers, status lines, and step output
+	// are unaffected).
+	Style  term.Style
+	Silent bool
 
 	dotenvRepo     []string            // cached repo-level KEY=VALUE entries
 	dotenvProjects map[string][]string // project name → cached project-level entries
@@ -513,6 +522,15 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 	return nil
 }
 
+// Stats is what one Execute did: how many nodes ran their steps, how many
+// were skipped as cached, and the total wall time of the run (cached nodes
+// contribute ~zero).
+type Stats struct {
+	Ran      int
+	Cached   int
+	Duration time.Duration
+}
+
 // Execute runs the plan serially, fail-fast: the first failing step aborts
 // the run with an error naming "project: target" and the exit status (via
 // the runner). Each step runs as `sh -c <step>` in the project's directory —
@@ -526,26 +544,32 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 // each type's environment in declaration order; the manifest's environment;
 // then the computed SMITH_REPO_ROOT / SMITH_PROJECT / SMITH_TARGET /
 // SMITH_TYPE_DIR (the OWNING type's installed dir), plus SMITH_ENV when an
-// environment is selected (appended last, so nothing can shadow them). A
-// header line per node is written to out before its steps. Namespaced
-// (include-owned) targets render and run in their include's scope instead:
-// its own merged params, its own environment layers (included type, then
-// the include entry's overrides), its own working_dir.
+// environment is selected (appended last, so nothing can shadow them).
+// Namespaced (include-owned) targets render and run in their include's
+// scope instead: its own merged params, its own environment layers
+// (included type, then the include entry's overrides), its own working_dir.
+//
+// Output: a header per node ("==> project:target", dim " (cached)" when
+// skipped), a green "$ <step>" echo before each step (suppressed when
+// p.Silent), and a per-node status line with its duration (green "✓" on
+// success, red "✗" before a failure aborts). Stats carry the counts; the
+// caller renders the end-of-run summary.
 //
 // Dirty caching (docs/specs/features/dirty-caching.md): when p.Cache is
-// non-nil, a node whose owning target declares inputs is skipped — header
-// annotated "(cached)" — when its closure hash (input contents + rendered
-// steps + smith-controlled environment + prerequisite closure hashes)
-// matches the hash stored by its last successful run. Force bypasses the
-// read (everything runs) but successful runs still record fresh hashes.
-// Targets without inputs are always dirty. Only successful nodes record;
-// an aborted run still persists the hashes of the nodes that succeeded
-// before the failure.
-func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Writer) error {
+// non-nil, a node whose owning target declares inputs is skipped when its
+// closure hash (input contents + rendered steps + smith-controlled
+// environment + prerequisite closure hashes) matches the hash stored by
+// its last successful run. Force bypasses the read (everything runs) but
+// successful runs still record fresh hashes. Targets without inputs are
+// always dirty. Only successful nodes record; an aborted run still
+// persists the hashes of the nodes that succeeded before the failure.
+func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Writer) (Stats, error) {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
-		return fmt.Errorf("resolving repo root: %w", err)
+		return Stats{}, fmt.Errorf("resolving repo root: %w", err)
 	}
+	started := time.Now()
+	var stats Stats
 	chain := map[Node]string{} // closure hashes of processed nodes
 	changed := false
 	for _, n := range p.order {
@@ -583,14 +607,14 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 		for _, step := range t.Targets[n.Target].Steps {
 			rendered, err := projecttype.RenderTemplate(step, context)
 			if err != nil {
-				return fmt.Errorf("%s: rendering step: %w", n, err)
+				return stats, fmt.Errorf("%s: rendering step: %w", n, err)
 			}
 			steps = append(steps, rendered)
 		}
 
 		layers, err := p.stepLayers(n, rt, t, context)
 		if err != nil {
-			return fmt.Errorf("%s: building environment: %w", n, err)
+			return stats, fmt.Errorf("%s: building environment: %w", n, err)
 		}
 
 		// The closure hash chains this run's prerequisite hashes, so a dirty
@@ -601,7 +625,7 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 		if p.Cache != nil {
 			fingerprint, err := p.fingerprint(n, steps, layers, absRoot, t.Targets[n.Target].Inputs)
 			if err != nil {
-				return fmt.Errorf("%s: %w", n, err)
+				return stats, fmt.Errorf("%s: %w", n, err)
 			}
 			parts := []string{fingerprint}
 			for _, dep := range p.edges[n] {
@@ -612,16 +636,21 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 		}
 		if cacheable && !p.Force {
 			if stored, ok := p.Cache.Get(n.String()); ok && stored == closure {
-				fmt.Fprintf(out, "==> %s (cached)\n", n)
+				fmt.Fprintf(out, "%s%s\n", p.Style.Header(fmt.Sprintf("==> %s", n)), p.Style.Dim(" (cached)"))
 				chain[n] = closure
+				stats.Cached++
 				continue
 			}
 		}
 
-		fmt.Fprintf(out, "==> %s\n", n)
+		fmt.Fprintf(out, "%s\n", p.Style.Header(fmt.Sprintf("==> %s", n)))
 		env := append(os.Environ(), layers...)
+		nodeStart := time.Now()
 		runErr := func() error {
 			for _, step := range steps {
+				if !p.Silent {
+					fmt.Fprintf(out, "%s\n", p.Style.Green("$ "+step))
+				}
 				opts := runner.Interactive()
 				opts.Dir = dir
 				opts.Env = env
@@ -631,14 +660,19 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 			}
 			return nil
 		}()
+		elapsed := time.Since(nodeStart)
 		if runErr != nil {
+			fmt.Fprintf(out, "%s\n", p.Style.BoldRed(fmt.Sprintf("✗ %s (%s)", n, term.FormatDuration(elapsed))))
 			// Persist what succeeded before the abort; a save failure must
 			// not mask the run error.
 			if changed {
 				_ = p.saveCache(absRoot)
 			}
-			return runErr
+			stats.Duration = time.Since(started)
+			return stats, runErr
 		}
+		fmt.Fprintf(out, "%s\n", p.Style.Green(fmt.Sprintf("✓ %s (%s)", n, term.FormatDuration(elapsed))))
+		stats.Ran++
 		if closure != "" {
 			chain[n] = closure
 		}
@@ -649,10 +683,12 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 	}
 	if changed {
 		if err := p.saveCache(absRoot); err != nil {
-			return err
+			stats.Duration = time.Since(started)
+			return stats, err
 		}
 	}
-	return nil
+	stats.Duration = time.Since(started)
+	return stats, nil
 }
 
 // fingerprint builds the own-half of one node's closure hash: the content

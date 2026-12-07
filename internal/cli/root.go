@@ -40,6 +40,8 @@ namespace's projects. See "smith help" for the full grammar.`,
 		"run N targets concurrently (default 1 = serial, deterministic output)")
 	root.PersistentFlags().BoolP("force", "f", false,
 		"bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache)")
+	root.PersistentFlags().Bool("silent", false,
+		"suppress the \"$ command\" echo of each step (headers, status lines, and step output are unaffected)")
 	root.PersistentFlags().String("env", "",
 		"select the environment: load dotenv/.<env>.env overlays and export SMITH_ENV to target steps (overrides $SMITH_ENV and repo.yml smith_env.default)")
 	root.PersistentFlags().Bool("context", false,

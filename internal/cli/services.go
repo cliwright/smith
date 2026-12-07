@@ -165,14 +165,12 @@ func (rc *repoContext) runService(cmd *cobra.Command, svc *service.Service, targ
 	if err != nil {
 		return err
 	}
-	if err := rc.executePlan(cmd, plan); err != nil {
-		return err
-	}
+	var extras []string
 	if reported := skipReport(plan, skipped); len(reported) > 0 {
-		fmt.Fprintf(stdout(cmd), "skipped %d component(s) without a %q target: %s\n",
-			len(reported), target, strings.Join(reported, ", "))
+		extras = append(extras, fmt.Sprintf("skipped %d component(s) without a %q target: %s",
+			len(reported), target, strings.Join(reported, ", ")))
 	}
-	return nil
+	return rc.executePlan(cmd, plan, extras...)
 }
 
 // skipReport drops components that the plan pulled in as prerequisites —

@@ -160,7 +160,7 @@ func TestBuildClosureAndOrder(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	want := []string{"echo alpha-test", "echo beta-build", "echo alpha-build"}
@@ -187,7 +187,7 @@ func TestBuildDeduplicatesAcrossRoots(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if len(f.runs) != 2 {
@@ -329,7 +329,7 @@ func TestExecuteFailFast(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{failOn: "exit 3"}
-	err = plan.Execute(context.Background(), f, "/repo", &strings.Builder{})
+	_, err = plan.Execute(context.Background(), f, "/repo", &strings.Builder{})
 	if err == nil || !strings.Contains(err.Error(), "beta:build") || !strings.Contains(err.Error(), "status 3") {
 		t.Fatalf("Execute error = %v, want project:target and status", err)
 	}
@@ -358,7 +358,7 @@ func TestExecuteWorkingDir(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	byStep := map[string]string{}
@@ -391,7 +391,7 @@ func TestExecuteWorkingDirManifestOverridesType(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	byStep := map[string]string{}
@@ -452,7 +452,7 @@ func TestExecuteRendersStepsWithOverrides(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	got := stepsOf(f.runs)
@@ -509,7 +509,7 @@ func TestExecuteEnvPrecedence(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if len(f.runs) != 1 {
@@ -567,7 +567,7 @@ func TestExecuteRealShellEnv(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "proj"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := plan.Execute(context.Background(), runner.Default, dir, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), runner.Default, dir, &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	data, err := os.ReadFile(markers)
@@ -604,7 +604,7 @@ func TestExecuteParamValueUsesComputedVars(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	got := stepsOf(f.runs)
@@ -637,7 +637,7 @@ func TestExecuteEnvUsesParamsAndComputedVars(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	got, ok := lastEnvValue(f.runs[0].env, "CTX")
@@ -727,7 +727,7 @@ func TestAttachmentClosureAndComputedVars(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	got := stepsOf(f.runs)
@@ -776,7 +776,7 @@ func TestAttachmentRealShell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if err := plan.Execute(context.Background(), runner.Default, dir, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), runner.Default, dir, &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	data, err := os.ReadFile(markers)
@@ -820,7 +820,7 @@ func TestExecuteMultiTypeOwnerDirs(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if len(f.runs) != 2 {
@@ -932,7 +932,7 @@ func TestExecuteMultiTypeDependsOnWithinOwningType(t *testing.T) {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, "/repo", &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	want := []string{"echo lib-test", "echo lib-build", "echo docs"}

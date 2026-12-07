@@ -22,6 +22,7 @@ import (
 	"github.com/cliwright/smith/internal/runner"
 	"github.com/cliwright/smith/internal/service"
 	"github.com/cliwright/smith/internal/targetrun"
+	"github.com/cliwright/smith/internal/term"
 	"github.com/cliwright/smith/internal/trust"
 	"github.com/cliwright/smith/internal/typeref"
 )
@@ -771,8 +772,8 @@ func (rc *repoContext) runSingle(cmd *cobra.Command, p discovery.Project, target
 }
 
 // runTarget runs target across a scope of projects. Projects whose types do
-// not declare the target are skipped and reported; if nothing can run, that
-// is an error.
+// not declare the target are skipped and reported in the run summary; if
+// nothing can run, that is an error.
 func (rc *repoContext) runTarget(cmd *cobra.Command, target string, projects []discovery.Project, scope, ns string) error {
 	warnParallel(cmd)
 
@@ -804,13 +805,11 @@ func (rc *repoContext) runTarget(cmd *cobra.Command, target string, projects []d
 	if err != nil {
 		return err
 	}
-	if err := rc.executePlan(cmd, plan); err != nil {
-		return err
-	}
+	var extras []string
 	if skipped > 0 {
-		fmt.Fprintf(stdout(cmd), "ran %d, skipped %d (type has no '%s' target)\n", len(roots), skipped, target)
+		extras = append(extras, fmt.Sprintf("skipped %d (type has no '%s' target)", skipped, target))
 	}
-	return nil
+	return rc.executePlan(cmd, plan, extras...)
 }
 
 // resolveEnv determines the environment selector for this run; see
@@ -823,12 +822,15 @@ func (rc *repoContext) resolveEnv(cmd *cobra.Command) (string, error) {
 // executePlan runs a built plan: it gates on the trust model (every type
 // the plan resolves must carry a valid trust marker, unless
 // SMITH_AUTO_TRUST=1), resolves the environment selector, attaches the
-// repo's dotenv opt-in, the dirty-cache store, the --force bypass, and the
+// repo's dotenv opt-in, the dirty-cache store, the --force bypass, the
+// --silent echo suppression, terminal styling for a TTY, and the
 // invocation's "--" passthrough, preflights dotenv loading (a hard error
 // before anything runs when a promised file is missing), and executes.
-// Every plan path (project runs, namespace/repo-wide runs, attachments,
-// services) funnels through here.
-func (rc *repoContext) executePlan(cmd *cobra.Command, plan *targetrun.Plan) error {
+// On success it prints the end-of-run summary — ran/cached counts plus the
+// caller's extras clauses (skip reports) and the duration. Every plan path
+// (project runs, namespace/repo-wide runs, attachments, services) funnels
+// through here.
+func (rc *repoContext) executePlan(cmd *cobra.Command, plan *targetrun.Plan, extras ...string) error {
 	if err := rc.requireTrust(plan); err != nil {
 		return err
 	}
@@ -844,15 +846,32 @@ func (rc *repoContext) executePlan(cmd *cobra.Command, plan *targetrun.Plan) err
 	if err != nil {
 		return err
 	}
+	silent, err := cmd.Flags().GetBool("silent")
+	if err != nil {
+		return err
+	}
 	plan.RepoDotenv = rc.cfg.Dotenv
 	plan.SmithEnv = env
 	plan.CliArgs = rc.cliArgs
 	plan.Cache = store
 	plan.Force = force
+	plan.Silent = silent
+	out := stdout(cmd)
+	plan.Style = term.For(out)
 	if err := plan.PrepareDotenv(rc.repoRoot); err != nil {
 		return err
 	}
-	return plan.Execute(context.Background(), nsExecRunner, rc.repoRoot, stdout(cmd))
+	stats, err := plan.Execute(context.Background(), nsExecRunner, rc.repoRoot, out)
+	if err != nil {
+		return err
+	}
+	parts := []string{fmt.Sprintf("ran %d", stats.Ran)}
+	if stats.Cached > 0 {
+		parts = append(parts, fmt.Sprintf("cached %d", stats.Cached))
+	}
+	parts = append(parts, extras...)
+	fmt.Fprintf(out, "%s\n", plan.Style.Dim(fmt.Sprintf("%s — %s", strings.Join(parts, ", "), term.FormatDuration(stats.Duration))))
+	return nil
 }
 
 // requireTrust is the execution gate: a plan whose types are not all

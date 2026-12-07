@@ -1203,7 +1203,8 @@ func TestCrispyTargetNameDoesNotShadowRepoWideRun(t *testing.T) {
 	if !slices.Equal(runs, []string{"echo test", "echo build"}) {
 		t.Errorf("steps = %v, want alpha's build closure (repo-wide run)", runs)
 	}
-	if !strings.Contains(out, "ran 1, skipped 1 (type has no 'build' target)") {
+	// ran counts executed nodes (test + its build prerequisite).
+	if !strings.Contains(out, "ran 2, skipped 1 (type has no 'build' target)") {
 		t.Errorf("output missing skip summary:\n%s", out)
 	}
 }

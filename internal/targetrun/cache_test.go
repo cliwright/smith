@@ -69,7 +69,7 @@ func TestExecuteCachesSuccessfulRun(t *testing.T) {
 	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("first Execute: %v", err)
 	}
 	if len(f.runs) != 1 {
@@ -83,7 +83,7 @@ func TestExecuteCachesSuccessfulRun(t *testing.T) {
 	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
 	var out strings.Builder
-	if err := plan.Execute(context.Background(), f, root, &out); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &out); err != nil {
 		t.Fatalf("second Execute: %v", err)
 	}
 	if len(f.runs) != 1 {
@@ -99,7 +99,7 @@ func TestExecuteCachesSuccessfulRun(t *testing.T) {
 	}
 	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
-	if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("third Execute: %v", err)
 	}
 	if len(f.runs) != 2 {
@@ -124,7 +124,7 @@ func TestExecuteNoInputsNeverCached(t *testing.T) {
 	for i := range 2 {
 		plan := cachePlan(t, projects, types, []Node{{"alpha", "deploy"}}, root)
 		plan.Cache = store
-		if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+		if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 			t.Fatalf("Execute %d: %v", i, err)
 		}
 	}
@@ -153,7 +153,7 @@ func TestExecuteForceBypassesReadsButRecords(t *testing.T) {
 	// Populate the cache with a normal run.
 	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
-	if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("warm Execute: %v", err)
 	}
 
@@ -162,7 +162,7 @@ func TestExecuteForceBypassesReadsButRecords(t *testing.T) {
 	plan.Cache = store
 	plan.Force = true
 	var out strings.Builder
-	if err := plan.Execute(context.Background(), f, root, &out); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &out); err != nil {
 		t.Fatalf("forced Execute: %v", err)
 	}
 	if len(f.runs) != 2 {
@@ -175,7 +175,7 @@ func TestExecuteForceBypassesReadsButRecords(t *testing.T) {
 	// …and a subsequent normal run is cached again (force still records).
 	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
-	if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("post-force Execute: %v", err)
 	}
 	if len(f.runs) != 2 {
@@ -204,7 +204,7 @@ func TestExecuteDirtyPrerequisitePropagates(t *testing.T) {
 	warm := func() {
 		plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 		plan.Cache = store
-		if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+		if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 			t.Fatalf("Execute: %v", err)
 		}
 	}
@@ -250,7 +250,7 @@ func TestExecuteFailureRecordsNothingForFailedNode(t *testing.T) {
 
 	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
-	if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err == nil {
+	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err == nil {
 		t.Fatal("Execute: want failure, got nil")
 	}
 
@@ -284,7 +284,7 @@ func TestExecuteCliArgsInvalidate(t *testing.T) {
 
 	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
-	if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 
@@ -293,7 +293,7 @@ func TestExecuteCliArgsInvalidate(t *testing.T) {
 	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
 	plan.Cache = store
 	plan.CliArgs = "--verbose"
-	if err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("Execute with cli args: %v", err)
 	}
 	if len(f.runs) != 2 {

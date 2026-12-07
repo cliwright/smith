@@ -92,7 +92,7 @@ func TestIncludeNamespacedExecution(t *testing.T) {
 
 	f := &fakeRunner{}
 	var out bytes.Buffer
-	if err := plan.Execute(context.Background(), f, t.TempDir(), &out); err != nil {
+	if _, err := plan.Execute(context.Background(), f, t.TempDir(), &out); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if !slices.Equal(plan.Order(), []Node{{Project: "alpha", Target: "changelog.build"}}) {
@@ -137,7 +137,7 @@ func TestIncludeMainScopeIsolated(t *testing.T) {
 
 	f := &fakeRunner{}
 	var out bytes.Buffer
-	if err := plan.Execute(context.Background(), f, t.TempDir(), &out); err != nil {
+	if _, err := plan.Execute(context.Background(), f, t.TempDir(), &out); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if f.runs[0].step != "echo main-9.9.9" {

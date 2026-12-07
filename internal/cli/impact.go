@@ -119,9 +119,10 @@ func (rc *repoContext) printImpact(cmd *cobra.Command, seed discovery.Project) e
 // runImpact runs target over the seed's downstream closure as one ordinary
 // plan: closure members whose composed types declare the target become
 // roots (in closure order, so the seed runs first — Build's closure adds
-// any cross-project prerequisites), the rest are skipped and reported. The
-// plan funnels through executePlan like any other run, so the trust gate,
-// dotenv preflight, and fail-fast all apply unchanged.
+// any cross-project prerequisites), the rest are skipped and reported in
+// the run summary. The plan funnels through executePlan like any other
+// run, so the trust gate, dotenv preflight, and fail-fast all apply
+// unchanged.
 func (rc *repoContext) runImpact(cmd *cobra.Command, seed discovery.Project, target string) error {
 	warnParallel(cmd)
 	closure, err := impactClosure(rc.projects, seed)
@@ -150,12 +151,10 @@ func (rc *repoContext) runImpact(cmd *cobra.Command, seed discovery.Project, tar
 	if err != nil {
 		return err
 	}
-	if err := rc.executePlan(cmd, plan); err != nil {
-		return err
-	}
+	var extras []string
 	if skipped > 0 {
-		fmt.Fprintf(stdout(cmd), "ran %d, skipped %d (type has no '%s' target) downstream of %q\n",
-			len(roots), skipped, target, seed.Manifest.Name)
+		extras = append(extras, fmt.Sprintf("skipped %d (type has no '%s' target) downstream of %q",
+			skipped, target, seed.Manifest.Name))
 	}
-	return nil
+	return rc.executePlan(cmd, plan, extras...)
 }

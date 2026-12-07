@@ -76,6 +76,16 @@ All run commands accept `--env <name>` and `--context`.
 | `--context` | Show the resolved environment for the addressed scope. |
 | `--parallel N` | Accepted for future use; today Smith warns and runs serially. |
 | `--force`, `-f` | Bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache). On `smith sync` the flag is a local flag — clean-slate re-fetch — and shadows this meaning. |
+| `--silent` | Suppress the `$ command` echo of each step; headers, status lines, and step output are unaffected. |
+
+## Run output
+
+A run prints a header per node (`==> project:target`, ` (cached)` when
+skipped), a `$` echo before each step (green on a terminal), a status line
+with duration (`✓` success, `✗` before the fail-fast abort), and a final
+summary — `ran N[, cached M][, skip reports] — 0.4s`, where `ran` counts
+executed nodes (prerequisites included). Colors are ANSI when stdout is a
+terminal and `NO_COLOR` is unset; piped output is plain.
 
 ## Rules the CLI follows
 

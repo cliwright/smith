@@ -58,7 +58,7 @@ func buildDotenvPlan(t *testing.T, repo string, projectDotenv bool, typeEnv, man
 func runDotenvPlan(t *testing.T, plan *Plan, repo string) []string {
 	t.Helper()
 	f := &fakeRunner{}
-	if err := plan.Execute(context.Background(), f, repo, &strings.Builder{}); err != nil {
+	if _, err := plan.Execute(context.Background(), f, repo, &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if len(f.runs) != 1 {
