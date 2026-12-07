@@ -74,7 +74,7 @@ Field by field:
 | `capabilities` | no | Tags from a closed list (`buildable`, `testable`, `lintable`, `formattable`, `runnable`, `packageable`, `validatable`, `planable`, `applicable`, `deployable`). Informational today. |
 | `tools` | yes | Executables the type's steps need. Checked by `smith doctor`; at least one. |
 | `working_dir` | no | `project` (default) or `repo` — where steps run. A manifest may override it. |
-| `targets` | yes | At least one. Each target is a steps array, or an object with `description` (up to 80 chars) and `steps`. |
+| `targets` | yes | At least one. Each target is a steps array, or an object with `description` (up to 80 chars), `steps`, and `inputs`. |
 | `depends_on` | no | Target wiring inside this type: `"test": ["build"]` runs `build` before `test`. Target names must exist in this type. |
 | `params` | yes* | Parameters a project may set. Each has a required `default` and an optional `description`. |
 | `environment` | no | Variables exported to steps. Values are templates. |
@@ -84,6 +84,16 @@ a `default`.
 
 A target's `description` shows up in `smith <name> list` as
 `test -- Run the unit tests`, so keep it short and useful.
+
+A target's `inputs` declares the files the target reads — glob patterns
+relative to the project directory (`**` supported), e.g.
+`["**/*.go", "go.mod", "go.sum"]`. Inputs are the basis of dirty caching:
+their content is hashed into the target's cache key, so a run whose inputs
+are unchanged since its last successful run is skipped (marked `(cached)`).
+A target with no `inputs` is never cached — always dirty — so
+side-effecting targets (deploy, publish, open) simply omit them. `--force`
+(`-f`) bypasses the cache for a run; `smith clean` wipes `.smith/cache`.
+Details: `docs/specs/features/dirty-caching.md` in the cliwright repo.
 
 ## Templating
 

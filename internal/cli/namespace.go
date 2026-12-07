@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cliwright/smith/internal/cache"
 	"github.com/cliwright/smith/internal/config"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/ingot"
@@ -822,10 +823,11 @@ func (rc *repoContext) resolveEnv(cmd *cobra.Command) (string, error) {
 // executePlan runs a built plan: it gates on the trust model (every type
 // the plan resolves must carry a valid trust marker, unless
 // SMITH_AUTO_TRUST=1), resolves the environment selector, attaches the
-// repo's dotenv opt-in and the invocation's "--" passthrough, preflights
-// dotenv loading (a hard error before anything runs when a promised file
-// is missing), and executes. Every plan path (project runs,
-// namespace/repo-wide runs, attachments, services) funnels through here.
+// repo's dotenv opt-in, the dirty-cache store, the --force bypass, and the
+// invocation's "--" passthrough, preflights dotenv loading (a hard error
+// before anything runs when a promised file is missing), and executes.
+// Every plan path (project runs, namespace/repo-wide runs, attachments,
+// services) funnels through here.
 func (rc *repoContext) executePlan(cmd *cobra.Command, plan *targetrun.Plan) error {
 	if err := rc.requireTrust(plan); err != nil {
 		return err
@@ -834,9 +836,19 @@ func (rc *repoContext) executePlan(cmd *cobra.Command, plan *targetrun.Plan) err
 	if err != nil {
 		return err
 	}
+	store, err := cache.Load(cache.Path(rc.repoRoot))
+	if err != nil {
+		return err
+	}
+	force, err := cmd.Flags().GetBool("force")
+	if err != nil {
+		return err
+	}
 	plan.RepoDotenv = rc.cfg.Dotenv
 	plan.SmithEnv = env
 	plan.CliArgs = rc.cliArgs
+	plan.Cache = store
+	plan.Force = force
 	if err := plan.PrepareDotenv(rc.repoRoot); err != nil {
 		return err
 	}

@@ -31,47 +31,56 @@ type ProjectType struct {
 }
 
 // Target is one named target of a project type: the ordered shell steps that
-// run for it, plus an optional short description for list views. In
-// project-type.json a target is either a bare steps array (the common case)
-// or an object {"description": ..., "steps": [...]}; both decode into this
-// type, and MarshalJSON writes the bare form back when there is no
-// description, keeping hand-written types slim.
+// run for it, plus optional extras — a short description for list views and
+// inputs, the glob patterns (relative to the project dir, ** supported)
+// declaring what the target reads. Inputs are the basis of dirty caching: a
+// target with no inputs is always dirty and never cached, so side-effecting
+// targets (deploy, publish) simply omit them. In project-type.json a target
+// is either a bare steps array (the common case) or an object
+// {"description": ..., "steps": [...], "inputs": [...]}; both decode into
+// this type, and MarshalJSON writes the bare form back when there are no
+// extras, keeping hand-written types slim.
 type Target struct {
 	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
 	Steps       []string `json:"steps" yaml:"steps"`
+	Inputs      []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 }
 
 // UnmarshalJSON accepts both target forms: a bare array of steps, or an
-// object with description and steps.
+// object with description, steps, and inputs.
 func (t *Target) UnmarshalJSON(data []byte) error {
 	var bare []string
 	if err := json.Unmarshal(data, &bare); err == nil {
 		t.Steps = bare
 		t.Description = ""
+		t.Inputs = nil
 		return nil
 	}
 	var described struct {
 		Description string   `json:"description"`
 		Steps       []string `json:"steps"`
+		Inputs      []string `json:"inputs"`
 	}
 	if err := json.Unmarshal(data, &described); err != nil {
-		return fmt.Errorf("target must be a steps array or an object with description/steps: %w", err)
+		return fmt.Errorf("target must be a steps array or an object with description/steps/inputs: %w", err)
 	}
 	t.Description = described.Description
 	t.Steps = described.Steps
+	t.Inputs = described.Inputs
 	return nil
 }
 
-// MarshalJSON writes the bare steps array when the target carries no
-// description, and the described object otherwise.
+// MarshalJSON writes the bare steps array when the target carries neither a
+// description nor inputs, and the described object otherwise.
 func (t Target) MarshalJSON() ([]byte, error) {
-	if t.Description == "" {
+	if t.Description == "" && len(t.Inputs) == 0 {
 		return json.Marshal(t.Steps)
 	}
 	return json.Marshal(struct {
 		Description string   `json:"description,omitempty"`
 		Steps       []string `json:"steps"`
-	}{t.Description, t.Steps})
+		Inputs      []string `json:"inputs,omitempty"`
+	}{t.Description, t.Steps, t.Inputs})
 }
 
 // Param is one declared type param: a required default and an optional

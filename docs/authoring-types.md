@@ -12,7 +12,7 @@ smith new smith/std/type
 
 Answer the prompts for language, flavor, kind, and version. Smith renders
 the `smith/std/type` template into the `types/` root as a registry-layout tree
-(`types/python/acme/lib/v1/…`) and checks that the scaffolded
+(`types/python/acme/lib/…`) and checks that the scaffolded
 `project-type.json` agrees with where it landed. `types/` is added to
 `workspace.project_roots` if needed.
 
@@ -20,7 +20,7 @@ You can also create the tree by hand — a type is just a directory that
 looks like this:
 
 ```text
-types/python/acme/lib/v1/
+types/python/acme/lib/
 ├── project-type.json
 ├── scripts/
 │   └── publish.sh          # optional
@@ -47,6 +47,11 @@ them at load, and `smelt` enforces the position rules:
 - Put long commands in `scripts/` and call them as
   `{{.SMITH_TYPE_DIR}}/scripts/publish.sh`. Scripts ride the ingot, so the
   type stays self-contained — never reference another type's files.
+- Declare `inputs` on targets that should be cacheable: glob patterns
+  relative to the project directory declaring what the target reads. A
+  run whose inputs are unchanged since its last successful run is skipped
+  as `(cached)`; a target without `inputs` always runs. See
+  [Project types](project-types.md) for the semantics.
 
 A type's `depends_on` may only wire its own targets. Cross-project wiring
 belongs in manifests.

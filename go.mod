@@ -3,6 +3,7 @@ module github.com/cliwright/smith
 go 1.25.4
 
 require (
+	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/cliwright/jig v0.0.0-00010101000000-000000000000
 	github.com/dlclark/regexp2 v1.11.5
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3

@@ -68,13 +68,19 @@
               "items": { "type": "string", "minLength": 1 }
             },
             {
-              "description": "Described form: steps plus a short description for list views.",
+              "description": "Described form: steps plus optional extras: a short description for list views and inputs, the glob patterns (relative to the project dir, ** supported) declaring what the target reads — the basis of dirty caching; a target with no inputs is never cached.",
               "type": "object",
               "additionalProperties": false,
               "required": ["steps"],
               "properties": {
                 "description": { "type": "string", "maxLength": 80 },
                 "steps": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string", "minLength": 1 }
+                },
+                "inputs": {
+                  "description": "Glob patterns (relative to the project directory, ** supported) declaring the files this target reads. Content-hashed into the target's cache key; a target omitting inputs is always dirty (never cached).",
                   "type": "array",
                   "minItems": 1,
                   "items": { "type": "string", "minLength": 1 }

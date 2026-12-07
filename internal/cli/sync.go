@@ -44,7 +44,7 @@ fetch over plain HTTP from raw.githubusercontent.com (GitHub-only for
 now): the type's ingot (<name>@v<N>.ingot — a tar archive of
 project-type.json plus its scripts/ and help/) and its checked-in .sha256
 sidecar, which must hash the artifact. Local sources read the same two
-files from <path>/<type>/v<N>/ on disk; a missing artifact falls through
+files from <path>/<type>/ on disk; a missing artifact falls through
 to the next registry like a 404. Registries are tried in repo.yml
 priority order. Types already installed whose ingot verifies against the
 lock are reported "up to date". Everything is staged in memory; installed

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cliwright/smith/internal/cache"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/dotenv"
 	"github.com/cliwright/smith/internal/projecttype"
@@ -116,6 +117,7 @@ type Plan struct {
 	dirs     map[string]string            // project name → absolute project dir
 	projects map[string]discovery.Project // by project name
 	params   map[string]map[string]string // project name → merged main-type params
+	edges    map[Node][]Node              // node → its in-run prerequisites
 	// includeParams holds each project's per-namespace merged include
 	// params (project name → namespace → params); a namespaced target
 	// renders against its owning include's scope, never the main params.
@@ -130,6 +132,13 @@ type Plan struct {
 	RepoDotenv bool
 	SmithEnv   string
 	CliArgs    string
+
+	// Dirty-caching configuration, set by the caller before Execute. A nil
+	// Cache disables caching entirely (no hashing happens); Force bypasses
+	// cache reads (every node runs) while successful runs still record fresh
+	// hashes. See docs/specs/features/dirty-caching.md.
+	Cache *cache.Store
+	Force bool
 
 	dotenvRepo     []string            // cached repo-level KEY=VALUE entries
 	dotenvProjects map[string][]string // project name → cached project-level entries
@@ -369,6 +378,7 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 		projects:      byName,
 		params:        params,
 		includeParams: includeParams,
+		edges:         map[Node][]Node{},
 	}
 	const (
 		white = iota // unvisited
@@ -404,6 +414,7 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 		if err != nil {
 			return err
 		}
+		plan.edges[n] = pre
 		for _, p := range pre {
 			if err := visit(p); err != nil {
 				return err
@@ -520,11 +531,23 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 // (include-owned) targets render and run in their include's scope instead:
 // its own merged params, its own environment layers (included type, then
 // the include entry's overrides), its own working_dir.
+//
+// Dirty caching (docs/specs/features/dirty-caching.md): when p.Cache is
+// non-nil, a node whose owning target declares inputs is skipped — header
+// annotated "(cached)" — when its closure hash (input contents + rendered
+// steps + smith-controlled environment + prerequisite closure hashes)
+// matches the hash stored by its last successful run. Force bypasses the
+// read (everything runs) but successful runs still record fresh hashes.
+// Targets without inputs are always dirty. Only successful nodes record;
+// an aborted run still persists the hashes of the nodes that succeeded
+// before the failure.
 func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Writer) error {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return fmt.Errorf("resolving repo root: %w", err)
 	}
+	chain := map[Node]string{} // closure hashes of processed nodes
+	changed := false
 	for _, n := range p.order {
 		rt := p.resolved[n.Project]
 		t := rt.ByTarget[n.Target]
@@ -565,43 +588,122 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 			steps = append(steps, rendered)
 		}
 
-		env, err := p.stepEnv(n, rt, t, context, absRoot)
+		layers, err := p.stepLayers(n, rt, t, context)
 		if err != nil {
 			return fmt.Errorf("%s: building environment: %w", n, err)
 		}
 
-		fmt.Fprintf(out, "==> %s\n", n)
-		for _, step := range steps {
-			opts := runner.Interactive()
-			opts.Dir = dir
-			opts.Env = env
-			if err := r.Run(ctx, opts, "sh", "-c", step); err != nil {
+		// The closure hash chains this run's prerequisite hashes, so a dirty
+		// prerequisite dirties its dependents. Inputs resolve against the
+		// project directory regardless of working_dir.
+		closure := ""
+		cacheable := p.Cache != nil && len(t.Targets[n.Target].Inputs) > 0
+		if p.Cache != nil {
+			fingerprint, err := p.fingerprint(n, steps, layers, absRoot, t.Targets[n.Target].Inputs)
+			if err != nil {
 				return fmt.Errorf("%s: %w", n, err)
 			}
+			parts := []string{fingerprint}
+			for _, dep := range p.edges[n] {
+				parts = append(parts, chain[dep])
+			}
+			sort.Strings(parts[1:])
+			closure = cache.Fingerprint(parts...)
+		}
+		if cacheable && !p.Force {
+			if stored, ok := p.Cache.Get(n.String()); ok && stored == closure {
+				fmt.Fprintf(out, "==> %s (cached)\n", n)
+				chain[n] = closure
+				continue
+			}
+		}
+
+		fmt.Fprintf(out, "==> %s\n", n)
+		env := append(os.Environ(), layers...)
+		runErr := func() error {
+			for _, step := range steps {
+				opts := runner.Interactive()
+				opts.Dir = dir
+				opts.Env = env
+				if err := r.Run(ctx, opts, "sh", "-c", step); err != nil {
+					return fmt.Errorf("%s: %w", n, err)
+				}
+			}
+			return nil
+		}()
+		if runErr != nil {
+			// Persist what succeeded before the abort; a save failure must
+			// not mask the run error.
+			if changed {
+				_ = p.saveCache(absRoot)
+			}
+			return runErr
+		}
+		if closure != "" {
+			chain[n] = closure
+		}
+		if cacheable {
+			p.Cache.Put(n.String(), closure)
+			changed = true
+		}
+	}
+	if changed {
+		if err := p.saveCache(absRoot); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// stepEnv builds the environment for one node: os.Environ() first, then the
-// cached dotenv layers (repo, then project — see PrepareDotenv), then the
-// type layers, then the rendered manifest environment, then the computed
-// SMITH_* variables (appended last so they win), plus SMITH_ENV when an
-// environment is selected. The type layers depend on ownership: a main
-// target gets each main type's environment in declaration order (keys are
-// disjoint by composition); a namespaced target gets ONLY its owning
-// include's type environment followed by the include entry's environment —
-// main-type environments never leak into an include's scope, nor the
-// reverse. The manifest environment is project-wide and applies to both.
-// SMITH_PROJECT_DIR is template-only and deliberately NOT exported here;
-// SMITH_TYPE_DIR IS — a step shells out to $SMITH_TYPE_DIR/scripts/... and
-// should not have to template it; it is the OWNING type's dir for this
-// target. SMITH_CLI_ARGS is exported too AND is a template var (unlike
-// SMITH_TARGET/SMITH_ENV, which are subprocess-env-only): always present,
-// "" when no "--" passthrough was given.
-func (p *Plan) stepEnv(n Node, rt *Resolved, t *projecttype.ProjectType, context map[string]string, absRoot string) ([]string, error) {
-	env := os.Environ()
-	env = append(env, p.dotenvRepo...)
+// fingerprint builds the own-half of one node's closure hash: the content
+// hash of the inputs matched under the project directory, the rendered
+// steps, and the smith-controlled environment layers (the process
+// environment is deliberately excluded — see the spec).
+func (p *Plan) fingerprint(n Node, steps, layers []string, absRoot string, inputs []string) (string, error) {
+	inputsHash := ""
+	if len(inputs) > 0 {
+		dir := filepath.Join(absRoot, filepath.FromSlash(p.dirs[n.Project]))
+		h, err := cache.HashInputs(dir, inputs)
+		if err != nil {
+			return "", err
+		}
+		inputsHash = h
+	}
+	return cache.Fingerprint(inputsHash, strings.Join(steps, "\n"), strings.Join(layers, "\n")), nil
+}
+
+// saveCache persists the run's recorded hashes and keeps the cache
+// gitignored. Called when at least one node recorded a hash this run.
+func (p *Plan) saveCache(absRoot string) error {
+	if err := p.Cache.Save(); err != nil {
+		return err
+	}
+	if err := cache.EnsureGitignore(absRoot); err != nil {
+		return fmt.Errorf("keeping %s gitignored: %w", cache.DirName, err)
+	}
+	return nil
+}
+
+// stepLayers builds the smith-controlled environment of one node, in
+// precedence order: the dotenv layers cached by PrepareDotenv (repo, then
+// project — see PrepareDotenv), then the type layers, then the rendered
+// manifest environment, then the computed SMITH_* variables (appended last
+// so they win), plus SMITH_ENV when an environment is selected. The type
+// layers depend on ownership: a main target gets each main type's
+// environment in declaration order (keys are disjoint by composition); a
+// namespaced target gets ONLY its owning include's type environment followed
+// by the include entry's environment — main-type environments never leak
+// into an include's scope, nor the reverse. The manifest environment is
+// project-wide and applies to both. SMITH_PROJECT_DIR is template-only and
+// deliberately NOT exported here; SMITH_TYPE_DIR IS — a step shells out to
+// $SMITH_TYPE_DIR/scripts/... and should not have to template it; it is the
+// OWNING type's dir for this target. SMITH_CLI_ARGS is exported too AND is a
+// template var (unlike SMITH_TARGET/SMITH_ENV, which are subprocess-env-
+// only): always present, "" when no "--" passthrough was given. This is the
+// hashable half of the step environment (the fingerprint excludes
+// os.Environ); execution appends the layers after os.Environ().
+func (p *Plan) stepLayers(n Node, rt *Resolved, t *projecttype.ProjectType, context map[string]string) ([]string, error) {
+	env := append([]string{}, p.dotenvRepo...)
 	if projectEntries, ok := p.dotenvProjects[n.Project]; ok {
 		env = append(env, projectEntries...)
 	}
@@ -638,7 +740,7 @@ func (p *Plan) stepEnv(n Node, rt *Resolved, t *projecttype.ProjectType, context
 		return nil, fmt.Errorf("manifest environment: %w", err)
 	}
 	env = append(env,
-		"SMITH_REPO_ROOT="+absRoot,
+		"SMITH_REPO_ROOT="+context["SMITH_REPO_ROOT"],
 		"SMITH_PROJECT="+n.Project,
 		"SMITH_TARGET="+n.Target,
 		"SMITH_TYPE_DIR="+rt.Dirs[ref(t)],
