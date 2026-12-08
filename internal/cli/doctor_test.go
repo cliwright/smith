@@ -316,3 +316,61 @@ func TestDoctorUsesTypeVersionProbes(t *testing.T) {
 		t.Errorf("output missing the default-probe python version:\n%s", out)
 	}
 }
+
+// TestDoctorProbeIsExistenceCheck: when a tool's probe command runs via
+// another executable (uv run zensical --version), the tool's own name is
+// NOT looked up on PATH — the probe's success is the existence check.
+func TestDoctorProbeIsExistenceCheck(t *testing.T) {
+	repo := t.TempDir()
+	writeDispatchRepo(t, repo, map[string]manifestSpec{
+		"libs/alpha": {name: "alpha", typ: "mock/std/lib@1"},
+	}, map[string]typeSpec{
+		"mock/std/lib@1": {
+			targets: map[string][]string{"build": {"echo build"}},
+			toolsFull: []projecttype.Tool{
+				{Name: "zensical", Command: "uv run zensical --version", Pattern: `zensical (\S+)`},
+			},
+		},
+	})
+	// Only "uv" is on PATH (fake); "zensical" is NOT — the probe must carry it.
+	makeFakeTools(t, map[string]string{
+		"uv": `[ "$3" = "--version" ] && echo "zensical 0.1.2" || exit 1`,
+	})
+	t.Chdir(repo)
+
+	out, err := run(t, "doctor")
+	if err != nil {
+		t.Fatalf("doctor: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "✓ zensical  0.1.2") {
+		t.Errorf("output missing the probe-driven version:\n%s", out)
+	}
+}
+
+// TestDoctorProbeDrivenToolMissing: the same shape, but the probe fails —
+// the tool reports missing (the probe IS the existence check).
+func TestDoctorProbeDrivenToolMissing(t *testing.T) {
+	repo := t.TempDir()
+	writeDispatchRepo(t, repo, map[string]manifestSpec{
+		"libs/alpha": {name: "alpha", typ: "mock/std/lib@1"},
+	}, map[string]typeSpec{
+		"mock/std/lib@1": {
+			targets: map[string][]string{"build": {"echo build"}},
+			toolsFull: []projecttype.Tool{
+				{Name: "zensical", Command: "uv run zensical --version"},
+			},
+		},
+	})
+	makeFakeTools(t, map[string]string{
+		"uv": `exit 1`, // zensical not importable via uv
+	})
+	t.Chdir(repo)
+
+	out, err := run(t, "doctor")
+	if !errors.Is(err, errUnhealthy) {
+		t.Fatalf("doctor error = %v, want errUnhealthy\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "✗ zensical  missing") {
+		t.Errorf("output missing the probe-driven missing row:\n%s", out)
+	}
+}

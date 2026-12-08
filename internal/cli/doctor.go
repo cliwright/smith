@@ -230,18 +230,28 @@ func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeed
 	for _, tool := range tools {
 		consumers := sortedCopy(needers[tool])
 		r := row{name: tool, consumers: consumers}
-		if _, err := exec.LookPath(tool); err != nil {
+		// Repo-level tools (repo.yml tools:) may carry no probe config —
+		// the default "<name> --version" probe applies.
+		spec, declared := probes[tool]
+		if !declared {
+			spec = projecttype.Tool{Name: tool}
+		}
+		exe := probeExecutable(spec)
+		if _, err := exec.LookPath(exe); err != nil {
 			r.version = "missing"
 			missing++
 		} else {
-			r.found = true
-			// Repo-level tools (repo.yml tools:) carry no probe config —
-			// the default "<name> --version" probe applies.
-			spec, declared := probes[tool]
-			if !declared {
-				spec = projecttype.Tool{Name: tool}
+			version, ran := probeVersion(spec)
+			// When the probe runs via another executable (e.g. `uv run
+			// zensical --version`), the probe IS the existence check: a
+			// failed probe means the tool is missing.
+			if exe != spec.Name && !ran {
+				r.version = "missing"
+				missing++
+			} else {
+				r.found = true
+				r.version = version
 			}
-			r.version = probeVersion(spec)
 		}
 		rows = append(rows, r)
 		if len(tool) > nameWidth {
@@ -294,47 +304,62 @@ func formatConsumers(consumers []string) string {
 	return fmt.Sprintf("%s, +%d more", strings.Join(consumers[:doctorConsumerCap], ", "), len(consumers)-doctorConsumerCap)
 }
 
-// probeVersion runs the tool's version probe and returns the version string:
-// the type's command (default "<name> --version"), whitespace-split, run
-// without a shell; the type's version_pattern (when set) extracts the first
-// capture group — or the whole match when the pattern has none — from the
-// output; without a pattern the first non-empty line is reported. A probe
-// that errors, times out, or matches nothing reports "version unknown".
-func probeVersion(tool projecttype.Tool) string {
+// probeVersion runs the tool's version probe and returns the version string
+// plus whether the probe ran at all (exit 0): the type's command (default
+// "<name> --version"), whitespace-split, run without a shell; the type's
+// version_pattern (when set) extracts the first capture group — or the
+// whole match when the pattern has none — from the output; without a
+// pattern the first non-empty line is reported. A probe that errors, times
+// out, or matches nothing reports "version unknown" (with ran=false when
+// the command itself failed).
+func probeVersion(tool projecttype.Tool) (string, bool) {
 	command := tool.Command
 	if command == "" {
 		command = tool.Name + " --version"
 	}
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
-		return "version unknown"
+		return "version unknown", false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), versionProbeTimeout)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, fields[0], fields[1:]...).CombinedOutput()
 	if err != nil {
-		return "version unknown"
+		return "version unknown", false
 	}
 	if tool.Pattern != "" {
 		re, err := regexp.Compile(tool.Pattern)
 		if err != nil {
-			return "version unknown"
+			return "version unknown", true
 		}
 		match := re.FindSubmatch(output)
 		if match == nil {
-			return "version unknown"
+			return "version unknown", true
 		}
 		if len(match) > 1 {
-			return string(match[1])
+			return string(match[1]), true
 		}
-		return string(match[0])
+		return string(match[0]), true
 	}
 	for line := range strings.Lines(string(output)) {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			return trimmed
+			return trimmed, true
 		}
 	}
-	return "version unknown"
+	return "version unknown", true
+}
+
+// probeExecutable is the binary a tool's probe needs on PATH: the command's
+// first field when the tool declares an explicit command, else the tool
+// name. When it differs from the tool name (e.g. `uv run zensical
+// --version`), the probe itself is the existence check.
+func probeExecutable(tool projecttype.Tool) string {
+	if tool.Command != "" {
+		if fields := strings.Fields(tool.Command); len(fields) > 0 {
+			return fields[0]
+		}
+	}
+	return tool.Name
 }
 
 func sortedCopy(xs []string) []string {
