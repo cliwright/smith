@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cliwright/jig"
+	"github.com/cliwright/smith/internal/config"
+	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/ingot"
 	"github.com/cliwright/smith/internal/projecttype"
 )
@@ -25,13 +27,15 @@ func newSmeltCmd() *cobra.Command {
 		Long: `Smelt registry types into their published ingots.
 
 --type names one type by its three-part name (e.g. python/astral/lib),
-resolved to the type directory under the current directory; --all smelts
-every type found under the current directory. The version comes from the
-type's project-type.json — bump it there to publish a new release, exactly
-like a version field in a Python package. The type's position in the tree
-must agree with the file (the registry invariant: the last three path
-segments are the type name); the smelt fails loudly on a mismatch rather
-than publishing an incoherent artifact.
+resolved against the repo's declared local registries; --all smelts every
+type in them. Both require a smith repository: smelt reads the local path
+registries (types: {path: ...}) from .smith/repo.yml and smelts exactly
+those directories — nothing else in the repo is ever touched. The version
+comes from the type's project-type.json — bump it there to publish a new
+release, exactly like a version field in a Python package. The type's
+position in the tree must agree with the file (the registry invariant: the
+last three path segments are the type name); the smelt fails loudly on a
+mismatch rather than publishing an incoherent artifact.
 
 Each smelt writes three files into the type directory:
 <flat-name>@v<N>.ingot (a reproducible tar of project-type.json plus the
@@ -74,60 +78,101 @@ Use it in CI or before publishing to confirm a type is smeltable.`,
 	cmd.Flags().String("type", "",
 		"type to pack, by three-part name (e.g. python/astral/lib); the version comes from its project-type.json")
 	cmd.Flags().Bool("all", false,
-		"pack every type found under the current directory")
+		"pack every type in the repo's local path registries")
 	cmd.Flags().Bool("validate", false,
 		"check the type(s) (schema, registry invariants, packability) without writing artifacts")
 	return cmd
 }
 
+// smeltRoots returns the absolute type roots smelt operates on: the repo's
+// declared local path registries (registries[].types.path), resolved
+// against the repo root. smelt is repo-scoped — it requires
+// .smith/repo.yml and smelts exactly the declared registry directories, so
+// a stray project-type.json elsewhere in the repo (docs, examples) is
+// never touched.
+func smeltRoots() ([]string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("smith smelt: %w", err)
+	}
+	repoRoot, err := discovery.FindRepoRoot(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("smith smelt: not inside a smith repo (no %s found); smelt reads the local registries from it",
+			filepath.Join(cacheDirName, repoYMLName))
+	}
+	cfg, err := config.Load(filepath.Join(repoRoot, cacheDirName, repoYMLName))
+	if err != nil {
+		return nil, err
+	}
+	var roots []string
+	for _, reg := range cfg.Registries {
+		if reg.Types.Path != "" {
+			roots = append(roots, filepath.Join(repoRoot, filepath.FromSlash(reg.Types.Path)))
+		}
+	}
+	if len(roots) == 0 {
+		return nil, fmt.Errorf("smith smelt: no local path registry declared in %s (types: {path: ...}); smelt only smelts local path registries",
+			filepath.Join(cacheDirName, repoYMLName))
+	}
+	return roots, nil
+}
+
 // runSmeltType smelts the one type named by --type: the directory
-// <cwd>/<language>/<flavor>/<kind>.
+// <root>/<language>/<flavor>/<kind> under the first declared registry root
+// that holds it.
 func runSmeltType(cmd *cobra.Command, name string, validate bool) error {
 	parts := strings.Split(name, "/")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return fmt.Errorf("smith smelt: --type wants <language>/<flavor>/<kind> (e.g. python/astral/lib), got %q", name)
 	}
-	dir, err := filepath.Abs(filepath.Join(parts...))
+	roots, err := smeltRoots()
 	if err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
+		return err
 	}
-	if _, err := os.Stat(filepath.Join(dir, "project-type.json")); err != nil {
-		return fmt.Errorf("smith smelt: no type %q under the current directory (%s)", name, dir)
-	}
-	_, err = smeltDir(cmd, dir, validate)
-	return err
-}
-
-// runSmeltAll smelts every type directory under the current directory: any
-// directory holding a project-type.json, its last three path segments
-// naming the type. Noise directories (VCS, caches, dependencies) are
-// skipped; finding nothing is an error.
-func runSmeltAll(cmd *cobra.Command, validate bool) error {
-	root, err := filepath.Abs(".")
-	if err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
-	}
-	var dirs []string
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+	for _, root := range roots {
+		dir := filepath.Join(root, filepath.Join(parts...))
+		if _, err := os.Stat(filepath.Join(dir, "project-type.json")); err == nil {
+			_, err := smeltDir(cmd, dir, validate)
 			return err
 		}
-		if !d.IsDir() {
-			return nil
-		}
-		if path != root && smeltSkipDir(d.Name()) {
-			return filepath.SkipDir
-		}
-		if _, err := os.Stat(filepath.Join(path, "project-type.json")); err == nil {
-			dirs = append(dirs, path)
-		}
-		return nil
-	})
+	}
+	return fmt.Errorf("smith smelt: no type %q in the repo's local registries (%s)",
+		name, strings.Join(roots, ", "))
+}
+
+// runSmeltAll smelts every type directory under the repo's declared local
+// registry roots: any directory holding a project-type.json, its last three
+// path segments naming the type. Noise directories (VCS, caches,
+// dependencies) are skipped; finding nothing is an error.
+func runSmeltAll(cmd *cobra.Command, validate bool) error {
+	roots, err := smeltRoots()
 	if err != nil {
-		return fmt.Errorf("smith smelt: %w", err)
+		return err
+	}
+	var dirs []string
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() {
+				return nil
+			}
+			if path != root && smeltSkipDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(path, "project-type.json")); err == nil {
+				dirs = append(dirs, path)
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("smith smelt: %w", err)
+		}
 	}
 	if len(dirs) == 0 {
-		return fmt.Errorf("smith smelt: --all found no types under %s (no project-type.json anywhere)", root)
+		return fmt.Errorf("smith smelt: --all found no types in the repo's local registries (%s): no project-type.json anywhere",
+			strings.Join(roots, ", "))
 	}
 	sort.Strings(dirs)
 	smelted := 0
