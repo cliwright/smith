@@ -119,6 +119,34 @@ func FetchLocal(root string, ref typeref.TypeRef) (*FetchedType, error) {
 	return &FetchedType{Content: content, Hash: ingot.Hash(content)}, nil
 }
 
+// LocalArtifactHash reports the hash a local registry's sidecar pins for
+// ref — what FetchLocal would verify against — without reading the
+// artifact. found is false when the artifact (or its sidecar) is not on
+// the shelf, the local 404; a present-but-unreadable or malformed sidecar
+// is a hard error, mirroring FetchLocal.
+func LocalArtifactHash(root string, ref typeref.TypeRef) (hash string, found bool, err error) {
+	ingotName := ingot.FileName(ref.Name, ref.Version)
+	artifact := filepath.Join(root, filepath.FromSlash(ref.Name), ingotName)
+	if _, err := os.Stat(artifact); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("type %s: checking %s: %w", ref, artifact, err)
+	}
+	sidecar, err := os.ReadFile(artifact + ".sha256")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("type %s: reading %s: %w", ref, artifact+".sha256", err)
+	}
+	want, err := parseSidecar(sidecar, ingotName)
+	if err != nil {
+		return "", false, fmt.Errorf("type %s: registry sidecar is malformed: %w", ref, err)
+	}
+	return "sha256:" + want, true, nil
+}
+
 var sidecarHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // parseSidecar reads a sha256sum-format sidecar: "<64-hex>  <artifact-name>".

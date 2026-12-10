@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/manifest"
 	"github.com/cliwright/smith/internal/projecttype"
+	"github.com/cliwright/smith/internal/targetrun"
 	"github.com/cliwright/smith/internal/term"
 	"github.com/cliwright/smith/internal/trust"
 	"github.com/cliwright/smith/internal/typeref"
@@ -43,6 +46,10 @@ The required set is the union of the repo's tools list, every discovered
 project's type tools, and every repo_targets attachment's type tools. Each
 tool is resolved with exec.LookPath and probed with "<tool> --version"; a
 probe that fails, times out, or returns nothing reports "version unknown".
+A type-declared probe (command / version_pattern) runs with the owning
+type's environment and working directory, exactly as its targets would —
+a probe like "uv run --active zensical --version" needs the type's
+VIRTUAL_ENV to find the tool.
 A type that cannot be loaded (not installed, hash mismatch) is reported as a
 finding — "run smith sync" — and the check continues with the rest; an
 untrusted or stale type is a finding too (see "smith trust").
@@ -74,11 +81,11 @@ func runDoctor(cmd *cobra.Command) error {
 	out := stdout(cmd)
 
 	// needers aggregates, per tool, the sorted deduped list of consumers:
-	// project names, "repo", or "repo:<alias>". probes carries the version
-	// probe config of each tool (first explicit declaration wins — a type's
-	// {"name", "command", "version_pattern"} tool form).
+	// project names, "repo", or "repo:<alias>". probes carries how each tool
+	// is checked: the probe config plus the owning type's environment and
+	// working directory (first explicit declaration wins).
 	needers := map[string][]toolNeeder{}
-	probes := map[string]projecttype.Tool{}
+	probes := map[string]toolProbe{}
 	var warnings []string
 	// Trust findings follow the unloadable-type pattern: they never block
 	// the check, they are reported (once per ref, however many consumers
@@ -124,17 +131,26 @@ func runDoctor(cmd *cobra.Command) error {
 			return
 		}
 		trustNotes(sortedKeys(rt.Dirs), label)
-		for _, t := range rt.Types {
+		params, includeParams, err := targetrun.ResolveParams(rc.repoRoot, p, rt, "")
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("cannot resolve params for %s (%s): %v", label, refsLabel(allManifestRefs(p.Manifest)), err))
+			params, includeParams = nil, nil
+		}
+		gather := func(t *projecttype.ProjectType, scope map[string]string) {
+			env, err := probeEnv(rc.repoRoot, p, rt, t, scope)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %v", label, err))
+			}
 			for _, tool := range t.Tools {
 				addNeeder(needers, tool.Name, label)
-				addProbe(probes, tool)
+				addProbe(probes, tool, env, probeDir(rc.repoRoot, p, t))
 			}
 		}
+		for _, t := range rt.Types {
+			gather(t, params)
+		}
 		for _, ns := range sortedKeys(rt.Includes) {
-			for _, tool := range rt.Includes[ns].Type.Tools {
-				addNeeder(needers, tool.Name, label)
-				addProbe(probes, tool)
-			}
+			gather(rt.Includes[ns].Type, includeParams[ns])
 		}
 	}
 
@@ -193,16 +209,68 @@ func addNeeder(needers map[string][]toolNeeder, tool, needer string) {
 	needers[tool] = append(needers[tool], needer)
 }
 
-// addProbe records a tool's version-probe config; the first declaration of
-// a tool wins (registries and projects resolve in priority order), except
-// that a bare name (no probe config) never shadows an explicit probe.
-func addProbe(probes map[string]projecttype.Tool, tool projecttype.Tool) {
+// toolProbe is how doctor checks one tool: the version-probe spec plus the
+// owning type's rendered environment and working directory, so a probe like
+// "uv run --active zensical --version" executes the way the type's targets
+// would (its VIRTUAL_ENV, from the directory its steps run in).
+type toolProbe struct {
+	spec projecttype.Tool
+	env  []string // rendered KEY=value entries of the owning type's environment
+	dir  string   // the owning type's working directory
+}
+
+// addProbe records a tool's probe; the first declaration of a tool wins
+// (registries and projects resolve in priority order), except that a bare
+// declaration (no probe config, no environment) never shadows an explicit
+// one.
+func addProbe(probes map[string]toolProbe, tool projecttype.Tool, env []string, dir string) {
 	existing, seen := probes[tool.Name]
-	existingBare := existing.Command == "" && existing.Pattern == ""
-	newBare := tool.Command == "" && tool.Pattern == ""
+	existingBare := existing.spec.Command == "" && existing.spec.Pattern == "" && len(existing.env) == 0
+	newBare := tool.Command == "" && tool.Pattern == "" && len(env) == 0
 	if !seen || (existingBare && !newBare) {
-		probes[tool.Name] = tool
+		probes[tool.Name] = toolProbe{spec: tool, env: env, dir: dir}
 	}
+}
+
+// probeEnv renders a type's environment the way a target run would — over
+// the merged params of the type's scope plus the reserved computed vars —
+// so tool probes execute in the same context as the type's steps. A nil
+// result means the type declares no environment.
+func probeEnv(repoRoot string, p discovery.Project, rt *targetrun.Resolved, t *projecttype.ProjectType, params map[string]string) ([]string, error) {
+	if len(t.Environment) == 0 {
+		return nil, nil
+	}
+	typeDir := rt.Dirs[fmt.Sprintf("%s@%d", t.Name, t.Version)]
+	context := make(map[string]string, len(params)+len(targetrun.ReservedTemplateVars))
+	for key, value := range params {
+		context[key] = value
+	}
+	for key, value := range targetrun.ComputedVars(repoRoot, p.Dir, p.Manifest.Name, typeDir, "") {
+		context[key] = value
+	}
+	keys := make([]string, 0, len(t.Environment))
+	for key := range t.Environment {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	env := make([]string, 0, len(keys))
+	for _, key := range keys {
+		rendered, err := projecttype.RenderTemplate(t.Environment[key], context)
+		if err != nil {
+			return nil, fmt.Errorf("type %s@%d: rendering environment %q: %w", t.Name, t.Version, key, err)
+		}
+		env = append(env, key+"="+rendered)
+	}
+	return env, nil
+}
+
+// probeDir is the directory a type's targets run in: the repo root for
+// working_dir: repo, the project directory otherwise.
+func probeDir(repoRoot string, p discovery.Project, t *projecttype.ProjectType) string {
+	if t.WorkingDir == projecttype.WorkingDirRepo {
+		return repoRoot
+	}
+	return filepath.Join(repoRoot, filepath.FromSlash(p.Dir))
 }
 
 // reportDoctor probes every required tool and prints the findings as an
@@ -211,7 +279,7 @@ func addProbe(probes map[string]projecttype.Tool, tool projecttype.Tool) {
 // section for unloadable types and trust findings, and a summary line.
 // Returns errUnhealthy when anything is missing or any warning was
 // collected.
-func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeeder, probes map[string]projecttype.Tool, warnings []string) error {
+func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeeder, probes map[string]toolProbe, warnings []string) error {
 	tools := make([]string, 0, len(needers))
 	for tool := range needers {
 		tools = append(tools, tool)
@@ -232,16 +300,17 @@ func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeed
 		r := row{name: tool, consumers: consumers}
 		// Repo-level tools (repo.yml tools:) may carry no probe config —
 		// the default "<name> --version" probe applies.
-		spec, declared := probes[tool]
+		probe, declared := probes[tool]
 		if !declared {
-			spec = projecttype.Tool{Name: tool}
+			probe = toolProbe{spec: projecttype.Tool{Name: tool}}
 		}
+		spec := probe.spec
 		exe := probeExecutable(spec)
 		if _, err := exec.LookPath(exe); err != nil {
 			r.version = "missing"
 			missing++
 		} else {
-			version, ran := probeVersion(spec)
+			version, ran := probeVersion(spec, probe.env, probe.dir)
 			// When the probe runs via another executable (e.g. `uv run
 			// zensical --version`), the probe IS the existence check: a
 			// failed probe means the tool is missing.
@@ -306,13 +375,14 @@ func formatConsumers(consumers []string) string {
 
 // probeVersion runs the tool's version probe and returns the version string
 // plus whether the probe ran at all (exit 0): the type's command (default
-// "<name> --version"), whitespace-split, run without a shell; the type's
-// version_pattern (when set) extracts the first capture group — or the
-// whole match when the pattern has none — from the output; without a
-// pattern the first non-empty line is reported. A probe that errors, times
-// out, or matches nothing reports "version unknown" (with ran=false when
-// the command itself failed).
-func probeVersion(tool projecttype.Tool) (string, bool) {
+// "<name> --version"), whitespace-split, run without a shell, with the
+// owning type's rendered environment applied over os.Environ and the type's
+// working directory as cwd; the type's version_pattern (when set) extracts
+// the first capture group — or the whole match when the pattern has none —
+// from the output; without a pattern the first non-empty line is reported.
+// A probe that errors, times out, or matches nothing reports "version
+// unknown" (with ran=false when the command itself failed).
+func probeVersion(tool projecttype.Tool, env []string, dir string) (string, bool) {
 	command := tool.Command
 	if command == "" {
 		command = tool.Name + " --version"
@@ -323,7 +393,14 @@ func probeVersion(tool projecttype.Tool) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), versionProbeTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, fields[0], fields[1:]...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, fields[0], fields[1:]...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "version unknown", false
 	}

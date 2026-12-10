@@ -47,7 +47,10 @@ sidecar, which must hash the artifact. Local sources read the same two
 files from <path>/<type>/ on disk; a missing artifact falls through
 to the next registry like a 404. Registries are tried in repo.yml
 priority order. Types already installed whose ingot verifies against the
-lock are reported "up to date". Everything is staged in memory; installed
+lock are reported "up to date" — except when a local path registry holds
+the same ref under a different hash: smelt overwrites the current
+version's artifact in place, so a resmelted local type is re-installed
+and the lock re-pinned. Everything is staged in memory; installed
 files and .smith/lock.json are written only if every fetch succeeded.
 
 Fetched types are installed into .smith/types/<name>@v<N>/ — repo-local,
@@ -163,8 +166,14 @@ func runSync(cmd *cobra.Command, args []string) error {
 				}
 				if pin, ok := lockState.Types[ref.String()]; ok {
 					if err := ingot.VerifyInstalled(dest, pin.Hash); err == nil {
-						fmt.Fprintf(out, "%s: up to date\n", ref)
-						continue
+						stale, err := resmeltedLocally(bases, ref, pin.Hash)
+						if err != nil {
+							return err
+						}
+						if !stale {
+							fmt.Fprintf(out, "%s: up to date\n", ref)
+							continue
+						}
 					}
 				}
 			}
@@ -377,6 +386,30 @@ func registryBases(cfg *config.RepoConfig, repoRoot string) ([]namedBase, error)
 		remotes = append(remotes, namedBase{name: reg.Name, base: base})
 	}
 	return append(locals, remotes...), nil
+}
+
+// resmeltedLocally reports whether a local path registry now holds ref
+// under a different hash than the lock pin. `smith smelt` overwrites the
+// current version's artifact in place — local sources are the
+// type-authoring loop, where the published-immutability rule does not
+// apply — so "installed verifies against the lock" must not skip a local
+// source that has moved on. Only the first local shelf holding the ref
+// decides, matching fetchWithFallback's resolution order; remote sources
+// are immutable (a change means a new version) and never make a pin stale.
+func resmeltedLocally(bases []namedBase, ref typeref.TypeRef, pinHash string) (bool, error) {
+	for _, b := range bases {
+		if b.local == "" {
+			continue
+		}
+		hash, found, err := syncpkg.LocalArtifactHash(b.local, ref)
+		if err != nil {
+			return false, err
+		}
+		if found {
+			return hash != pinHash, nil
+		}
+	}
+	return false, nil
 }
 
 // fetchWithFallback tries each registry in resolution order; only "not

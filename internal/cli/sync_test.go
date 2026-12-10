@@ -864,6 +864,60 @@ func TestSyncFetchesFromLocalPathRegistry(t *testing.T) {
 	}
 }
 
+func TestSyncReinstallsResmeltedLocalType(t *testing.T) {
+	f := newFakeRegistries(t)
+	useFakeRegistries(t, f) // the HTTP registry must never be contacted
+
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{
+		{"local", "path: types"},
+		{"cliwright", "git: https://github.com/cliwright/types"},
+	}, nil)
+	writeLocalType(t, filepath.Join(repo, "types"), "python/acme/lib", 1, testTypeContent)
+	t.Chdir(repo)
+
+	if out, err := run(t, "sync", "python/acme/lib@1"); err != nil {
+		t.Fatalf("first sync: %v\noutput:\n%s", err, out)
+	}
+
+	// Re-smelt the same version in place, as the authoring loop does.
+	updated := strings.Replace(testTypeContent, "uv build", "uv build --wheel", 1)
+	writeLocalType(t, filepath.Join(repo, "types"), "python/acme/lib", 1, updated)
+
+	out, err := run(t, "sync", "python/acme/lib@1")
+	if err != nil {
+		t.Fatalf("second sync: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "fetched from local") {
+		t.Errorf("resmelted local type not re-installed:\n%s", out)
+	}
+
+	installed, err := os.ReadFile(filepath.Join(installedDir(t, repo, "python/acme/lib@v1"), "project-type.json"))
+	if err != nil {
+		t.Fatalf("installed type missing: %v", err)
+	}
+	if string(installed) != updated {
+		t.Errorf("installed content = %q, want the resmelted %q", installed, updated)
+	}
+	lk, err := lock.Load(lockPathIn(repo))
+	if err != nil {
+		t.Fatalf("lock.Load: %v", err)
+	}
+	want := ingot.Hash(packFilesForTest(t, map[string]string{"project-type.json": updated}))
+	if pin := lk.Types["python/acme/lib@1"]; pin.Hash != want {
+		t.Errorf("pin.Hash = %q, want the resmelted hash %q", pin.Hash, want)
+	}
+
+	// A third sync with no further smelt settles back to up to date.
+	out, err = run(t, "sync", "python/acme/lib@1")
+	if err != nil {
+		t.Fatalf("third sync: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "up to date") {
+		t.Errorf("third sync should be up to date:\n%s", out)
+	}
+}
+
 func TestSyncLocalMissFallsBackToHTTPRegistry(t *testing.T) {
 	f := newFakeRegistries(t)
 	f.serveType(t, "cliwright/types", "python/acme/lib", 1, testTypeContent)

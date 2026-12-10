@@ -317,6 +317,39 @@ func TestDoctorUsesTypeVersionProbes(t *testing.T) {
 	}
 }
 
+// TestDoctorProbeRunsWithTypeEnvironment: a tool probe executes with the
+// owning type's environment, rendered over the scope's params and the
+// reserved computed vars — a probe that needs it (e.g. `uv run --active …`
+// needing VIRTUAL_ENV) would otherwise report a present tool missing.
+func TestDoctorProbeRunsWithTypeEnvironment(t *testing.T) {
+	repo := t.TempDir()
+	writeDispatchRepo(t, repo, map[string]manifestSpec{
+		"libs/alpha": {name: "alpha", typ: "mock/std/lib@1"},
+	}, map[string]typeSpec{
+		"mock/std/lib@1": {
+			targets: map[string][]string{"build": {"echo build"}},
+			params:  map[string]projecttype.Param{"widget_home": {Default: "/opt/widget"}},
+			env:     map[string]string{"WIDGET_HOME": "{{.widget_home}}"},
+			toolsFull: []projecttype.Tool{
+				{Name: "smith-test-widget"},
+			},
+		},
+	})
+	makeFakeTools(t, map[string]string{
+		// The probe only finds the tool with the type's environment applied.
+		"smith-test-widget": `[ "$WIDGET_HOME" = "/opt/widget" ] && echo "widget 2.0" || exit 1`,
+	})
+	t.Chdir(repo)
+
+	out, err := run(t, "doctor")
+	if err != nil {
+		t.Fatalf("doctor: %v\noutput:\n%s", err, out)
+	}
+	if !strings.Contains(out, "✓ smith-test-widget  widget 2.0") {
+		t.Errorf("output missing the env-driven probe version:\n%s", out)
+	}
+}
+
 // TestDoctorProbeIsExistenceCheck: when a tool's probe command runs via
 // another executable (uv run zensical --version), the tool's own name is
 // NOT looked up on PATH — the probe's success is the existence check.

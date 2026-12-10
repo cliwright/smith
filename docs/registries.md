@@ -116,7 +116,10 @@ smith sync --force          # wipe .smith/types and the lock, rebuild
 
 - With no arguments, the fetch set is the union of every project's type
   refs and every attachment's type. With arguments, only those. Already-installed, still-verifying types are skipped
-  (`up to date`).
+  (`up to date`) — unless a local path registry now holds the same ref
+  under a different hash (`smelt` overwrites the current version's
+  artifact in place), in which case the resmelted type is re-installed
+  and the lock re-pinned.
 - Fetches stage in memory and commit only if all of them succeed.
 - After a successful sync, Smith unions the fetched types' `tools` into
   `tools:` in `repo.yml`, then writes the lock atomically.
