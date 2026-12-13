@@ -109,6 +109,9 @@ go install github.com/cliwright/smith/cmd/smith@latest
 Or build from source: clone, then `go build -o bin/smith ./cmd/smith`.
 Requires Go 1.25+; [`mise`](https://mise.jdx.dev) is used for development.
 
+Platforms: **macOS and Linux**. Smith's toolchain assumes a POSIX shell;
+Windows is not currently supported.
+
 ### Verifying a release
 
 Release binaries ship with an SPDX SBOM per archive (`*.sbom*`) and a
