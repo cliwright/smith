@@ -1,5 +1,10 @@
 [project]
 site_name = "Smith"
+site_description = "A language-agnostic build and orchestration tool for monorepos"
+site_url = "https://smith.cliwright.dev"
+repo_url = "https://github.com/cliwright/smith"
+repo_name = "cliwright/smith"
+extra_css = ["stylesheets/extra.css"]
 
 nav = [
   { "Introduction" = "index.md" },
@@ -23,3 +28,29 @@ nav = [
   ] },
   { "Command reference" = "reference.md" }
 ]
+
+[project.theme]
+variant = "classic"
+language = "en"
+palette = { scheme = "whoiam" }
+icon = { repo = "fontawesome/brands/git-alt" }
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "navigation.indexes",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.tabbed.alternate_style = true

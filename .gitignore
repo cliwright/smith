@@ -1,0 +1,4 @@
+.venv/
+bin/
+site/
+.ignored/

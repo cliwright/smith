@@ -13,13 +13,13 @@ import (
 )
 
 // Execute runs the root command and exits non-zero on failure.
-func Execute() {
-	if err := newRootCmd().Execute(); err != nil {
+func Execute(version string) {
+	if err := newRootCmd(version).Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
-func newRootCmd() *cobra.Command {
+func newRootCmd(version string) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "smith",
 		Short: "Smith — a language-agnostic monorepo build tool",
@@ -30,7 +30,7 @@ namespace (libs, services, tools, images, …) is dispatched to that
 namespace's projects. See "smith help" for the full grammar.`,
 		Args:    cobra.ArbitraryArgs,
 		RunE:    dispatch,
-		Version: "0.0.0",
+		Version: version,
 		// Errors are self-descriptive (they list available targets,
 		// attachments, or suggest `smith sync`); a runtime failure is not a
 		// usage mistake, so never dump the command tree after one.

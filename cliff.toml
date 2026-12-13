@@ -1,0 +1,70 @@
+# git-cliff configuration for smith's CHANGELOG.md.
+#
+# Run via `task changelog` (or see the changelog task for the direct
+# command). Generation runs against the development monorepo, where the
+# real history and the `smith/v*` tags live; in the mirror repository the
+# same file works unflagged, since the whole repo is smith and tags are
+# plain `v*`.
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+# Monorepo tags are `smith/v*`; mirror tags are `v*`.
+tag_pattern = "^(smith/)?v[0-9]+\\.[0-9]+\\.[0-9]+$"
+
+# Groups follow Keep a Changelog. The scope is always (smith) in the
+# monorepo, so parsers ignore it; the template strips it from messages.
+commit_parsers = [
+  { message = "^[a-z]+(\\([^)]*\\))?!:", group = "Breaking changes" },
+  { message = "^feat", group = "Added" },
+  { message = "^fix", group = "Fixed" },
+  { message = "^refactor", group = "Changed" },
+  { message = "^perf", group = "Changed" },
+  { message = "^docs", group = "Documentation" },
+  { message = "^revert", group = "Fixed" },
+  { body = ".*security", group = "Security" },
+  { message = ".*", group = "Other" },
+]
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to smith are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and smith versions
+with [Semantic Versioning](https://semver.org/): breaking library or CLI
+changes bump the minor version until 1.0, then the major.
+
+"""
+# Changelog body — one Keep-a-Changelog section per release (git-cliff
+# renders `body` once per release; the context is that release). The tag
+# prefix (`smith/v` in the monorepo, `v` in the mirror) is trimmed to the
+# bare version, and the conventional-commit prefix is stripped from each
+# message. Generated output is a draft: edit it into prose before
+# committing.
+#
+# Version headings link to a GitHub compare between the previous and
+# current tag — against the MIRROR, whose tags exist publicly. Per-commit
+# links are deliberately absent: the mirror is a `git subtree split`, so
+# its commit SHAs differ from the monorepo SHAs git-cliff sees here, and
+# generated commit links would be dead.
+body = """
+{% if version -%}
+    {% set v = version | trim_start_matches(pat="smith/v") | trim_start_matches(pat="v") -%}
+    {% if previous.version -%}
+        {% set pv = previous.version | trim_start_matches(pat="smith/v") | trim_start_matches(pat="v") -%}
+        ## [{{ v }}](https://github.com/cliwright/smith/compare/v{{ pv }}...v{{ v }}) - {{ timestamp | date(format="%Y-%m-%d") }}
+    {% else -%}
+        ## [{{ v }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+    {% endif %}
+{% else -%}
+    ## [Unreleased]
+{% endif %}
+{% for group, commits in commits | group_by(attribute="group") -%}
+    ### {{ group | upper_first }}
+    {% for commit in commits -%}
+        - {{ commit.message | split(pat="\n") | first | replace(from="^[a-z]+(\\([^)]*\\))?!?:\\s*", to="") | trim | upper_first }}
+    {% endfor %}
+{% endfor -%}
+"""
+trim = true

@@ -1,11 +1,43 @@
 version: "3"
 
-# Escape hatch for when the installed smith binary is broken (e.g. a
-# repo.yml schema change the old binary can't parse) and `smith build smith`
-# is therefore unusable. Task runs from this directory.
+# The build task is an escape hatch for when the installed smith binary is
+# broken (e.g. a repo.yml schema change the old binary can't parse) and
+# `smith build smith` is therefore unusable. Task runs from this directory.
 
 tasks:
+  default:
+    desc: List available tasks
+    cmd: task --list
+
+  # ── Go ────────────────────────────────────────────────────────────────────
+
   build:
     desc: Build the smith binary into the repo-root bin/ directory
     cmds:
       - go build -o ../../bin/smith ./cmd/smith
+
+  test:
+    desc: Run all tests with the race detector
+    cmd: go test ./... -race
+
+  fmt:
+    desc: Format Go source files
+    cmd: gofmt -w .
+
+  lint:
+    desc: Run go vet
+    cmd: go vet ./...
+
+  changelog:
+    desc: Regenerate the CHANGELOG.md unreleased section (draft — edit before committing)
+    cmd: git cliff --config cliff.toml --include-path "tools/smith/**" --unreleased --prepend CHANGELOG.md
+
+  # ── Docs ──────────────────────────────────────────────────────────────────
+
+  docs:
+    desc: Build the docs site (docs/ → site/, requires uv)
+    cmd: uvx zensical build
+
+  docs:serve:
+    desc: Preview the docs site at http://localhost:8000 (requires uv)
+    cmd: uvx zensical serve

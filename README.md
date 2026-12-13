@@ -1,5 +1,9 @@
 # Smith
 
+[![CI](https://github.com/cliwright/smith/actions/workflows/ci.yml/badge.svg)](https://github.com/cliwright/smith/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/cliwright/smith/graph/badge.svg)](https://codecov.io/gh/cliwright/smith)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cliwright/smith.svg)](https://pkg.go.dev/github.com/cliwright/smith)
+
 **A language-agnostic build and orchestration tool for monorepos.**
 
 Smith brings the good parts of a monorepo build system — discovery, a
@@ -7,6 +11,12 @@ dependency graph, scheduling, one command surface — to *any* toolchain, in
 *any* language, without adopting a new build language or framework.
 
 Projects declare what they are. Smith knows how they behave.
+
+> **Source of truth:** smith is developed in a private monorepo and this
+> repository is a published mirror, kept in sync automatically. Please open
+> **issues** here freely. **Pull requests** are welcome too — a maintainer
+> will import them into the monorepo (preserving your authorship) and close
+> the PR with a link to the imported commit.
 
 ```sh
 $ smith tree
@@ -73,8 +83,8 @@ edges, and please open issues.
 
 ## Documentation
 
-The full user guide lives in [`docs/`](docs) and is built with
-[Zensical](https://zensical.org):
+The full user guide lives at **[smith.cliwright.dev](https://smith.cliwright.dev)**
+(source in [`docs/`](docs), built with [Zensical](https://zensical.org)):
 
 ```sh
 uvx zensical serve     # live preview at http://localhost:8000
@@ -87,11 +97,33 @@ Start with the [introduction](docs/index.md), or jump straight to
 ## Install
 
 ```sh
+brew install cliwright/cliwright/smith
+```
+
+or with Go:
+
+```sh
 go install github.com/cliwright/smith/cmd/smith@latest
 ```
 
 Or build from source: clone, then `go build -o bin/smith ./cmd/smith`.
 Requires Go 1.25+; [`mise`](https://mise.jdx.dev) is used for development.
+
+### Verifying a release
+
+Release binaries ship with an SPDX SBOM per archive (`*.sbom*`) and a
+keyless [cosign](https://docs.sigstore.dev/) signature over the checksums
+(`checksums.txt.sigstore.json`). The signer identity is this repository's
+own release workflow's GitHub OIDC token — publicly auditable, no keys to
+distribute:
+
+```sh
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp 'https://github.com/cliwright/smith/' \
+  checksums.txt
+sha256sum --check --ignore-missing checksums.txt
+```
 
 ## Sibling repos
 
@@ -102,4 +134,7 @@ Requires Go 1.25+; [`mise`](https://mise.jdx.dev) is used for development.
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). See the [changelog](CHANGELOG.md) for what changed
+between versions, and [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+contribute (features start as an RFC, not a PR). Security reports:
+[SECURITY.md](SECURITY.md).

@@ -9,7 +9,7 @@ import (
 // run executes the root command with args and captures everything it prints.
 func run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	cmd := newRootCmd()
+	cmd := newRootCmd("dev")
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -61,7 +61,7 @@ func TestUnknownCommand(t *testing.T) {
 func TestParallelFlag(t *testing.T) {
 	repo := buildMockRepo(t, []string{"libs"}, nil)
 	t.Chdir(repo)
-	cmd := newRootCmd()
+	cmd := newRootCmd("dev")
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)

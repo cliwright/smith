@@ -1,0 +1,11 @@
+[project]
+name = "smith-docs"
+version = "0.1.0"
+description = "Documentation site for smith (https://github.com/cliwright/smith)"
+requires-python = ">= 3.13"
+dependencies = [
+    "zensical>=0.0.68",
+]
+
+[tool.uv]
+package = false

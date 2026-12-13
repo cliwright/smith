@@ -416,7 +416,7 @@ func TestOutputChannels(t *testing.T) {
 			"libs/only": {"only", "python/astral/lib@1"},
 		})
 		t.Chdir(repo)
-		cmd := newRootCmd()
+		cmd := newRootCmd("dev")
 		var so, se bytes.Buffer
 		cmd.SetOut(&so)
 		cmd.SetErr(&se)
@@ -434,7 +434,7 @@ func TestOutputChannels(t *testing.T) {
 
 	t.Run("error on stderr", func(t *testing.T) {
 		t.Chdir(t.TempDir())
-		cmd := newRootCmd()
+		cmd := newRootCmd("dev")
 		var so, se bytes.Buffer
 		cmd.SetOut(&so)
 		cmd.SetErr(&se)
