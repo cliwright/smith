@@ -27,8 +27,8 @@ func newRootCmd(version string) *cobra.Command {
 
 Repo-level commands work on the repository as a whole (init, new, sync,
 types, trust, doctor, tree, list, clean); "run" executes targets with a
-closed word-count grammar — see "smith run --help". "show", "impact", and
-"context" inspect one project by its namespaced reference <ns>/<name>.`,
+closed word-count grammar — see "smith run --help". "help", "impact", and
+"context" inspect one project by its namespaced reference <ns>/<name>; "list" and "help" walk the repo level by level.`,
 		// Errors are self-descriptive (they list available targets or
 		// suggest `smith sync`); a runtime failure is not a usage mistake,
 		// so never dump the command tree after one.
@@ -56,7 +56,7 @@ closed word-count grammar — see "smith run --help". "show", "impact", and
 		newListCmd(),
 		newCleanCmd(),
 		newRunCmd(),
-		newShowCmd(),
+		newHelpCmd(),
 		newImpactCmd(),
 		newContextCmd(),
 	)

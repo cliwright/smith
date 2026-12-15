@@ -199,7 +199,7 @@ func TestDoctorUntrustedTypeIsAFinding(t *testing.T) {
 	}
 	for _, want := range []string{
 		"warnings:",
-		"type mock/std/other@1 (used by libs/beta) is not trusted — vet it (smith show <ns>/<name> help), then: smith trust mock/std/other@1",
+		"type mock/std/other@1 (used by libs/beta) is not trusted — vet it (smith help <ns> <name>), then: smith trust mock/std/other@1",
 		"doctor: 4 ok, 0 missing, 1 warning(s)",
 	} {
 		if !strings.Contains(out, want) {

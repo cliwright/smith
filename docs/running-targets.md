@@ -44,13 +44,23 @@ and word count decide. Subcommand names can't shadow your projects either:
 
 ## Inspecting instead of running
 
-Three verbs share the run's machinery without executing anything:
+`list` walks the repo's structure, `help` walks its documentation — both
+one level per argument:
 
 ```sh
-smith show libs/auth           # the project's targets (banner + list)
-smith show libs/auth help      # the type's help document, rendered and paged
-smith show libs/auth test      # one target: rendered steps and vars used
+smith list                     # namespaces
+smith list libs                # projects in libs
+smith list libs auth           # auth's targets
 
+smith help                     # the command tree
+smith help libs                # namespace help (.smith/help/libs.md)
+smith help libs auth           # project help (smith.yml help:, type docs)
+smith help libs auth test      # target help: rendered steps, vars, docs
+```
+
+Plus the two ref-addressed views:
+
+```sh
 smith impact libs/auth         # what depends on auth, seed first
 smith impact libs/auth test    # run test over that downstream line
 
@@ -179,7 +189,7 @@ by default:
 $ smith run apps shop-api build
 smith: refusing to run: 1 type(s) not trusted:
   python/astral/lib@1  (untrusted — installed from registry "types" via github)
-inspect: smith show <ns>/<name> help   trust: smith trust <ref>   (or smith trust --all)
+inspect: smith help <ns> <name>   trust: smith trust <ref>   (or smith trust --all)
 ```
 
 The gate runs before anything executes and covers every run form — one
@@ -233,12 +243,15 @@ underlying tool without adding parameters to the type.
 ## Help without leaving the terminal
 
 ```sh
-smith show libs/payments help     # the type: variables with your values, env, docs
-smith show libs/payments test     # one target: rendered steps, vars used, docs
+smith help libs payments        # the project: smith.yml help:, vars, env, docs
+smith help libs payments test   # one target: rendered steps, vars used, docs
 ```
 
-Help output is markdown. Smith renders it with `glow` when `glow` is on
-your `PATH` (raw markdown otherwise) and pages it through `$SMITH_PAGER`,
-then `less -R`, then `more`, then plain stdout. The generated summary is
-built from your actual configuration; types can add their own pages under
-`help/` in the type directory.
+Help content is always markdown. It renders through `$SMITH_MD_PAGER`
+(default: `glow` when on PATH) and pages through `$SMITH_PAGER` (default:
+`$PAGER`, then `less -R`, then `more`), the renderer piping into the pager
+— so `SMITH_MD_PAGER=glow SMITH_PAGER=less` renders then pages. With no
+pager, output goes straight to stdout. The generated summary is built from
+your actual configuration; types can add their own pages under `help/` in
+the type directory, namespaces ship `.smith/help/<namespace>.md`, and
+projects carry a `help:` key in smith.yml.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,12 +18,109 @@ import (
 	"github.com/cliwright/smith/internal/targetrun"
 )
 
-// `help` is a reserved grammar keyword in two positions: `smith <ns> <name>
-// help` shows type help (rendering the type's help/project.md) and
-// `smith <ns> <name> <target> help` shows target help (rendering
-// help/<target>.md and printing the target's rendered steps). Both shadow
-// projects or targets literally named "help". The repo attachments get the
-// same forms through dispatchRepo.
+// The help verb walks the documentation tree: root help, namespace help
+// (.smith/help/<namespace>.md), project help (the generated summary plus
+// the manifest's help: text plus the type's help/project.md), and target
+// help (rendered steps plus the type's help/<target>.md). Everything below
+// the root renders as markdown through the display pipeline (glow/pager).
+
+// newHelpCmd walks the documentation tree, one level per argument:
+//
+//	smith help                         root help (the command tree)
+//	smith help libs                    namespace help: .smith/help/libs.md
+//	smith help libs auth               project help: smith.yml help: + the
+//	                                   generated summary + the type's docs
+//	smith help libs auth test          target help: rendered steps, vars, docs
+//	smith help repo schemas [target]   attachment help
+//
+// Everything below the root renders as markdown through displayMarkdown.
+func newHelpCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "help [<namespace> [<project> [<target>]]]",
+		Short: "Show help for the repo, a namespace, a project, or a target",
+		Long: `Show help, one level per argument:
+
+  smith help                     the command tree
+  smith help libs                namespace help (.smith/help/libs.md)
+  smith help libs auth           project help: the smith.yml help: text,
+                                 the generated summary, the type's docs
+  smith help libs auth test      target help: rendered steps and vars
+  smith help repo schemas        attachment help
+
+Namespace help is a markdown file at .smith/help/<namespace>.md; project
+help comes from the project's smith.yml help: key; types ship their own
+help/*.md. All of it renders through your pager ($SMITH_PAGER, $PAGER,
+glow -p, less, more).`,
+		Args:         cobra.MaximumNArgs(3),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runHelp(cmd, args)
+		},
+	}
+}
+
+func runHelp(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return cmd.Root().Help()
+	}
+	rc, err := loadRepoContext()
+	if err != nil {
+		return err
+	}
+
+	if args[0] == "repo" {
+		if len(args) == 1 {
+			return rc.showNamespaceHelp(cmd, "repo")
+		}
+		att, ok := projectByRef(rc.attachments(), "repo/"+args[1])
+		if !ok {
+			return fmt.Errorf("unknown repo target %q (repo targets: %s)",
+				args[1], strings.Join(projectRefs(rc.attachments()), ", "))
+		}
+		if len(args) == 2 {
+			return rc.showTypeHelp(cmd, att)
+		}
+		return rc.showTargetHelp(cmd, att, args[2])
+	}
+
+	ns := args[0]
+	if len(rc.projectsIn(ns)) == 0 {
+		return fmt.Errorf("unknown namespace %q (namespaces: %s)",
+			ns, strings.Join(rc.namespaces(), ", "))
+	}
+	if len(args) == 1 {
+		return rc.showNamespaceHelp(cmd, ns)
+	}
+	p, ok := projectByRef(rc.projects, ns+"/"+args[1])
+	if !ok {
+		return unknownProjectError(ns, args[1], rc.projectsIn(ns))
+	}
+	if len(args) == 2 {
+		return rc.showTypeHelp(cmd, p)
+	}
+	return rc.showTargetHelp(cmd, p, args[2])
+}
+
+// showNamespaceHelp renders .smith/help/<ns>.md when the repo ships one;
+// otherwise the namespace's project listing with a hint for adding one.
+func (rc *repoContext) showNamespaceHelp(cmd *cobra.Command, ns string) error {
+	path := filepath.Join(rc.repoRoot, cacheDirName, "help", ns+".md")
+	data, err := os.ReadFile(path)
+	if err == nil {
+		return displayMarkdown(cmd, string(data))
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("reading namespace help: %w", err)
+	}
+	out := stdout(cmd)
+	fmt.Fprintf(out, "no %s — projects in %s:\n", filepath.Join(cacheDirName, "help", ns+".md"), ns)
+	entries := make([]annotatedEntry, 0, len(rc.projectsIn(ns)))
+	for _, p := range rc.projectsIn(ns) {
+		entries = append(entries, annotatedEntry{name: p.Manifest.Name, desc: p.Manifest.Description})
+	}
+	renderAnnotated(out, entries)
+	return nil
+}
 
 // lookPath resolves display tools (glow, less, more); it is a variable so
 // tests can substitute a fake.
@@ -89,6 +187,12 @@ func (rc *repoContext) showTypeHelp(cmd *cobra.Command, p discovery.Project) err
 	}
 	var doc bytes.Buffer
 	blocks := 0
+	// The manifest's own help text leads: the author's words before the
+	// generated facts and the type's shipped docs.
+	if p.Manifest.Help != "" {
+		doc.WriteString(strings.TrimRight(p.Manifest.Help, "\n") + "\n")
+		blocks++
+	}
 	for _, t := range hc.resolved.Types {
 		if blocks > 0 {
 			doc.WriteString("\n---\n\n")
@@ -272,24 +376,26 @@ func templateRefs(text string) []string {
 	return names
 }
 
-// displayMarkdown shows one composed help document: through glow when it is
-// on PATH (BYOT), then through a pager — $SMITH_PAGER when set, else less or
-// more when found — and plain stdout when no pager is available. A glow
-// failure falls back to the raw markdown rather than failing the command.
+// displayMarkdown shows one composed help document as two sequential
+// stages: a markdown RENDERER (default: glow when on PATH) then a PAGER
+// (default: $PAGER, then less -R, then more). Each stage resolves
+// independently — $SMITH_MD_PAGER overrides the renderer, $SMITH_PAGER
+// overrides the pager — and an empty stage is the identity (cat): no
+// renderer means the pager gets raw markdown, no pager means the document
+// goes straight to stdout. The stages are sequential (render into memory,
+// then page it): help documents are small, and no two processes ever share
+// the output writer.
 func displayMarkdown(cmd *cobra.Command, doc string) error {
-	rendered := doc
-	if glow, err := lookPath("glow"); err == nil {
-		var buf bytes.Buffer
-		g := exec.Command(glow)
-		g.Stdin = strings.NewReader(doc)
-		g.Stdout = &buf
-		g.Stderr = cmd.ErrOrStderr()
-		if err := g.Run(); err == nil {
-			rendered = buf.String()
+	renderer := os.Getenv("SMITH_MD_PAGER")
+	if renderer == "" {
+		if glowPath, err := lookPath("glow"); err == nil {
+			renderer = glowPath
 		}
 	}
-
 	pager := os.Getenv("SMITH_PAGER")
+	if pager == "" {
+		pager = os.Getenv("PAGER")
+	}
 	if pager == "" {
 		if _, err := lookPath("less"); err == nil {
 			pager = "less -R"
@@ -297,12 +403,24 @@ func displayMarkdown(cmd *cobra.Command, doc string) error {
 			pager = "more"
 		}
 	}
+
+	if renderer != "" {
+		r := exec.Command("sh", "-c", renderer)
+		r.Stdin = strings.NewReader(doc)
+		var buf bytes.Buffer
+		r.Stdout = &buf
+		r.Stderr = cmd.ErrOrStderr()
+		if err := r.Run(); err != nil {
+			return fmt.Errorf("renderer %q: %w", renderer, err)
+		}
+		doc = buf.String()
+	}
 	if pager == "" {
-		fmt.Fprint(stdout(cmd), rendered)
+		fmt.Fprint(stdout(cmd), doc)
 		return nil
 	}
 	page := exec.Command("sh", "-c", pager)
-	page.Stdin = strings.NewReader(rendered)
+	page.Stdin = strings.NewReader(doc)
 	page.Stdout = stdout(cmd)
 	page.Stderr = cmd.ErrOrStderr()
 	if err := page.Run(); err != nil {

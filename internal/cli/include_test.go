@@ -152,7 +152,7 @@ func TestNsIncludeListGroups(t *testing.T) {
 	repo := includeFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "show", "libs/alpha")
+	out, err := run(t, "list", "libs", "alpha")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestNsIncludeNamespaceCollision(t *testing.T) {
 		})
 	t.Chdir(repo)
 
-	_, err := run(t, "show", "libs/alpha")
+	_, err := run(t, "list", "libs", "alpha")
 	if err == nil || !strings.Contains(err.Error(), `include namespace "changelog" collides with target "changelog.build"`) {
 		t.Fatalf("want collision error, got: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestNsIncludeTypeHelp(t *testing.T) {
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "show", "libs/alpha", "help")
+	out, err := run(t, "help", "libs", "alpha")
 	if err != nil {
 		t.Fatalf("help: %v\noutput:\n%s", err, out)
 	}
@@ -278,7 +278,7 @@ func TestNsIncludeTargetHelp(t *testing.T) {
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "show", "libs/alpha", "changelog.build")
+	out, err := run(t, "help", "libs", "alpha", "changelog.build")
 	if err != nil {
 		t.Fatalf("changelog.build help: %v\noutput:\n%s", err, out)
 	}

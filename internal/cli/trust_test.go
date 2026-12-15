@@ -63,7 +63,7 @@ func TestGateRefusesUntrustedType(t *testing.T) {
 		for _, want := range []string{
 			"smith: refusing to run: 1 type(s) not trusted:",
 			`python/astral/lib@1  (untrusted — installed from registry "cliwright" via github)`,
-			"inspect: smith show <ns>/<name> help   trust: smith trust <ref>   (or smith trust --all)",
+			"inspect: smith help <ns> <name>   trust: smith trust <ref>   (or smith trust --all)",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%v error missing %q:\n%s", args, want, err)
@@ -210,13 +210,13 @@ func TestInspectionCommandsWorkUntrusted(t *testing.T) {
 
 	// Inspecting is part of deciding: none of these execute a plan, so the
 	// gate never blocks them, and the untrusted repo must stay usable.
-	if out, err := run(t, "show", "libs/demo"); err != nil || !strings.Contains(out, "build") {
+	if out, err := run(t, "list", "libs", "demo"); err != nil || !strings.Contains(out, "build") {
 		t.Errorf("list: err = %v, out = %q", err, out)
 	}
 	if out, err := run(t, "tree"); err != nil || !strings.Contains(out, "demo") {
 		t.Errorf("tree: err = %v, out = %q", err, out)
 	}
-	if out, err := run(t, "show", "libs/demo", "build"); err != nil || out == "" {
+	if out, err := run(t, "help", "libs", "demo", "build"); err != nil || out == "" {
 		t.Errorf("target help: err = %v, out = %q", err, out)
 	}
 	if out, err := run(t, "context", "libs/demo", "build"); err != nil || out == "" {

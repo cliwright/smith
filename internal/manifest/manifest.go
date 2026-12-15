@@ -38,8 +38,12 @@ type Manifest struct {
 	Params    map[string]string `json:"params,omitempty" yaml:"params,omitempty"`
 	// Description is a one-line purpose statement — what the project is, so
 	// list views and agents can say why it exists without reading the type.
-	// Shown by smith show <ns>/<name>.
+	// Shown by smith list <ns> and the smith help <ns> <name> banner.
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	// Help is the project's own help text (markdown), shown by
+	// "smith help <ns> <name>" between the generated summary and the type's
+	// help/project.md.
+	Help string `json:"help,omitempty" yaml:"help,omitempty"`
 	// Environment extras for this project's target steps; values are Go
 	// templates over the merged params.
 	Environment map[string]string `json:"environment,omitempty" yaml:"environment,omitempty"`

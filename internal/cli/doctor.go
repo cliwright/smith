@@ -115,7 +115,7 @@ func runDoctor(cmd *cobra.Command) error {
 			}
 			switch status {
 			case trust.Untrusted:
-				warnings = append(warnings, fmt.Sprintf("type %s (used by %s) is not trusted — vet it (smith show <ns>/<name> help), then: smith trust %s", refKey, label, refKey))
+				warnings = append(warnings, fmt.Sprintf("type %s (used by %s) is not trusted — vet it (smith help <ns> <name>), then: smith trust %s", refKey, label, refKey))
 				trustWarned[refKey] = true
 			case trust.Stale:
 				warnings = append(warnings, fmt.Sprintf("type %s (used by %s) is stale — content changed since it was trusted; re-vet and re-trust: smith trust %s", refKey, label, refKey))

@@ -26,7 +26,8 @@ environment:
 |---|---|---|
 | `version` | yes | Must be `1`. |
 | `name` | yes | The project name. Unique within its namespace; the canonical reference is `<namespace>/<name>`. Matches `^[a-z][a-z0-9-]*$`. |
-| `description` | no | One-line purpose statement — what the project is. Shown by `smith show <ns>/<name>`. |
+| `description` | no | One-line purpose statement — what the project is. Shown by `smith list <ns>` and the `smith help <ns> <name>` banner. |
+| `help` | no | The project's own help text (markdown), shown by `smith help <ns> <name>` before the generated summary and the type's docs. |
 | `type` | yes | One type ref (`python/astral/lib@1`) or a list of refs for a multi-type project (deprecated — prefer `include`). |
 | `include` | no | Attached capability types under namespaces; targets become `<namespace>.<target>`. See [Type includes](#type-includes). |
 | `depends_on` | no | Projects that must build before this one. Sugar string or explicit mapping (below). |

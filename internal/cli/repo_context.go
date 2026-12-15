@@ -427,7 +427,7 @@ func (rc *repoContext) requireTrust(plan *targetrun.Plan) error {
 	for i, b := range bad {
 		lines[i] = fmt.Sprintf("  %-*s  %s", width, b.ref, b.detail)
 	}
-	return fmt.Errorf("smith: refusing to run: %d type(s) not trusted:\n%s\ninspect: smith show <ns>/<name> help   trust: smith trust <ref>   (or smith trust --all)",
+	return fmt.Errorf("smith: refusing to run: %d type(s) not trusted:\n%s\ninspect: smith help <ns> <name>   trust: smith trust <ref>   (or smith trust --all)",
 		len(bad), strings.Join(lines, "\n"))
 }
 
@@ -456,6 +456,17 @@ func warnParallel(cmd *cobra.Command) {
 	if n, err := cmd.Flags().GetInt("parallel"); err == nil && n > 1 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning: parallel execution not implemented yet; running serially")
 	}
+}
+
+// sortedStringKeys sorts the keys of a string map (shared by the help,
+// types, and context views and the test fixtures).
+func sortedStringKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -818,9 +818,9 @@ func TestRunDottedTargetNames(t *testing.T) {
 	}
 
 	// The show view uses the dotted names verbatim.
-	out, err := run(t, "show", "libs/psi")
+	out, err := run(t, "list", "libs", "psi")
 	if err != nil {
-		t.Fatalf("show: %v", err)
+		t.Fatalf("list: %v", err)
 	}
 	if out != "\n -- libs/psi --\n\ntargets:\n  env.get -- read an env value\n  env.put\n" {
 		t.Errorf("listing = %q", out)
@@ -828,9 +828,9 @@ func TestRunDottedTargetNames(t *testing.T) {
 
 	// Target help resolves the dotted name.
 	plainDisplay(t)
-	out, err = run(t, "show", "libs/psi", "env.get")
+	out, err = run(t, "help", "libs", "psi", "env.get")
 	if err != nil {
-		t.Fatalf("show env.get: %v", err)
+		t.Fatalf("help env.get: %v", err)
 	}
 	if !strings.Contains(out, "# libs/psi:env.get") || !strings.Contains(out, "```sh\necho get\n```") {
 		t.Errorf("target help missing the dotted identity:\n%s", out)
@@ -890,9 +890,24 @@ func TestRunMultiTypeCollisionIsHardError(t *testing.T) {
 	})
 	t.Chdir(repo)
 
-	_, err := run(t, "show", "libs/alpha")
+	_, err := run(t, "list", "libs", "alpha")
 	if err == nil || !strings.Contains(err.Error(), `project "libs/alpha"`) ||
 		!strings.Contains(err.Error(), `both declare target "build"`) {
 		t.Fatalf("error = %v, want composition collision naming project and types", err)
+	}
+}
+
+// TestRunBareNamespaceHintsAtList: a namespace in the bare position is a
+// listing attempt — the error says so and names both doors.
+func TestRunBareNamespaceHintsAtList(t *testing.T) {
+	repo := t.TempDir()
+	twoLibsFixture(t, repo)
+	t.Chdir(repo)
+
+	_, err := run(t, "run", "libs")
+	if err == nil || !strings.Contains(err.Error(), `"libs" is a namespace`) ||
+		!strings.Contains(err.Error(), `smith list libs`) ||
+		!strings.Contains(err.Error(), `smith run libs <target>`) {
+		t.Fatalf("error = %v, want the namespace hint", err)
 	}
 }

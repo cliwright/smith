@@ -19,7 +19,12 @@
       "minLength": 1
     },
     "description": {
-      "description": "One-line purpose statement for the project — what it is, so list views and agents can say why it exists without reading the type. Shown by smith show <ns>/<name>.",
+      "description": "One-line purpose statement for the project — what it is, so list views and agents can say why it exists without reading the type. Shown by smith list <ns> and the smith help <ns> <name> banner.",
+      "type": "string",
+      "minLength": 1
+    },
+    "help": {
+      "description": "The project's own help text (markdown), shown by smith help <ns> <name> between the generated summary and the type's help/project.md.",
       "type": "string",
       "minLength": 1
     },

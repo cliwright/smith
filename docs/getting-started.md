@@ -47,7 +47,7 @@ smith-shop
 ```
 
 ```sh
-smith show libs/payments        # what can I run?
+smith list libs payments        # what can I run?
 smith run libs payments test    # run it
 ```
 

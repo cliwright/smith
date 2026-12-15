@@ -74,6 +74,14 @@ func runRun(cmd *cobra.Command, args []string) error {
 
 	switch len(args) {
 	case 1:
+		// A namespace in the bare position is almost certainly a listing
+		// attempt — say so, instead of the bare "no such target" error.
+		for _, ns := range rc.namespaces() {
+			if ns == args[0] {
+				return fmt.Errorf("%q is a namespace — list it with \"smith list %s\", or run a target across it: \"smith run %s <target>\"",
+					args[0], args[0], args[0])
+			}
+		}
 		return rc.runTarget(cmd, args[0], rc.projects, "this repository")
 	case 2:
 		nsProjects, err := rc.requireNamespace(args[0])
@@ -132,7 +140,7 @@ func unknownProjectError(ns, name string, nsProjects []discovery.Project) error 
 // namespace of repo attachments.
 func (rc *repoContext) runRepo(cmd *cobra.Command, rest []string) error {
 	if len(rest) != 2 {
-		return fmt.Errorf("grammar: smith run repo <alias> <target> (repo targets: %s)",
+		return fmt.Errorf("grammar: smith run repo <alias> <target> — list attachments with \"smith list repo\" (repo targets: %s)",
 			strings.Join(projectRefs(rc.attachments()), ", "))
 	}
 	att, ok := projectByRef(rc.attachments(), "repo/"+rest[0])

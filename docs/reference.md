@@ -18,6 +18,8 @@
 | Command | What it does |
 |---|---|
 | `smith list` | Print the declared namespaces (project roots) plus the reserved `repo`, under a "Project directories:" heading, each annotated `name -- description` from the root's optional `description:` key in repo.yml. |
+| `smith list <ns>` | List one namespace's projects, annotated with their smith.yml descriptions. `smith list repo` lists the repo attachments. |
+| `smith list <ns> <name>` / `smith list repo <alias>` | List one project's (or attachment's) targets: a ` -- ns/name - description -- ` banner (bold on a terminal) then a `targets:` section with indented `name -- description` lines. |
 | `smith list --projects` / `-p` | Print every discovered project as its `<ns>/<name>` ref, sorted, annotated with its smith.yml `description:` when set. Cheap discovery only. |
 | `smith list --all` | Print every target in the workspace as `ns/name:target` lines (grep-able index; machine-plain). Resolves types; needs a synced lock. |
 | `smith tree` | Print the discovered repo: roots, projects, type refs, dependencies. |
@@ -46,7 +48,7 @@ the marker stale and re-triggers the gate. `SMITH_AUTO_TRUST=1` bypasses
 the gate — the CI escape hatch; set it in the workflow environment, not a
 shell profile. Inspection never blocks on trust: `smith trust` lists
 statuses, `smith types` annotates them, `smith doctor` reports them, and
-`tree` / `list` / `show` / `context` stay usable on an untrusted repo.
+`tree` / `list` / `help` / `context` stay usable on an untrusted repo.
 
 ## Running
 
@@ -65,9 +67,10 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 | `smith run workflow <name>` | Show one workflow's targets and steps. |
 | `smith run workflow <name> <target>` | Run a workflow target: its steps top to bottom, each through the ordinary closure. |
 | `smith run workflow <name> graph <target>` | Preview the execution order for a workflow target; builds the plans but never runs them. |
-| `smith show <ns>/<name>` | List one project's targets: a ` -- ns/name - description -- ` banner (smith.yml `description:`, bold on a terminal) then a `targets:` section with indented `name -- description` lines. Repo attachments are addressable as `repo/<alias>`. |
-| `smith show <ns>/<name> help` | Show the type's help document (variables, environment) plus its `help/project.md`, via `glow` and a pager when available. |
-| `smith show <ns>/<name> <target>` | Show one target's help: rendered steps, vars used, plus the type's `help/<target>.md`. |
+| `smith help` | Root help — the command tree. |
+| `smith help <ns>` | Namespace help: renders `.smith/help/<ns>.md` (markdown, through the display pipeline); without the file, the project listing plus a hint. `smith help repo` reads `.smith/help/repo.md`. |
+| `smith help <ns> <name>` | Project help: the manifest's `help:` text, then the generated summary (variables, environment), then the type's `help/project.md`. Attachments: `smith help repo <alias>`. |
+| `smith help <ns> <name> <target>` | Target help: rendered steps, vars used, plus the type's `help/<target>.md`. |
 | `smith impact <ns>/<name>` | Print the project's transitive dependents, one ref per line, dependency-first (seed first). Pure graph inspection — works with nothing installed. |
 | `smith impact <ns>/<name> <target>` | Run `<target>` over the downstream closure as one plan: seed first, closure members without the target skipped and reported (`ran 3, skipped 1 … downstream of "libs/oranges"`); the trust gate and fail-fast apply. |
 | `smith context` · `smith context <ns>/<name> [<target>]` | Print the resolved environment for the repo or one project/target instead of running. |
@@ -96,7 +99,6 @@ terminal and `NO_COLOR` is unset; piped output is plain.
 - Errors describe themselves and suggest the fix (`smith list`, `smith
   sync`); Smith never dumps a usage tree for runtime errors.
 - Reserved words live only after `run`: `repo` and `workflow` (synthetic
-  namespaces), `graph` (inside `run workflow <name>`), plus `help` in
-  `show`'s target position. Subcommand names never collide with projects —
-  the run grammar is closed.
+  namespaces), `graph` (inside `run workflow <name>`). Subcommand names
+  never collide with projects — the run grammar is closed.
 - Exact matches only; no fuzzy guessing.
