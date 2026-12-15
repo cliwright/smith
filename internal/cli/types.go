@@ -1,23 +1,28 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/cliwright/smith/internal/config"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/ingot"
 	"github.com/cliwright/smith/internal/lock"
 	"github.com/cliwright/smith/internal/projecttype"
+	syncpkg "github.com/cliwright/smith/internal/sync"
 	"github.com/cliwright/smith/internal/trust"
 	"github.com/cliwright/smith/internal/typeref"
 )
@@ -26,8 +31,8 @@ import (
 var typeNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*){2}$`)
 
 func newTypesCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "types [<name>[@<version>]]",
+	cmd := &cobra.Command{
+		Use:   "types [--remote] [<name>[@<version>]]",
 		Short: "Browse the project types installed in this repository",
 		Long: `Browse the project types installed in this repository's
 .smith/types directory (repo-local — checked in by default, so a clone
@@ -39,13 +44,25 @@ not pinned, or hash mismatch — run smith sync) and its trust status from
 .smith/trust/ (trusted, untrusted, or stale — see "smith trust"). With a
 name, lists every installed version of that type; with name@version, prints
 the full definition: description, capabilities, tools, working_dir, params,
-environment, targets, target depends_on, and both statuses.`,
+environment, targets, target depends_on, and both statuses.
+
+With --remote, lists what the repo's configured registries OFFER instead:
+one name@version line per published version, annotated with the registry
+that would serve it (registries resolve in sync's order — local path
+sources first — and a ref offered by several registries is shown only for
+the winner). Path registries are walked on disk, index registries serve
+their catalog; git registries have no catalog by design and are noted as
+not listable. --remote takes an optional name filter; name@version detail
+is installed-only (sync it first).`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTypes(cmd, args)
 		},
 	}
+	cmd.Flags().Bool("remote", false,
+		"list the types the configured registries offer instead of the installed ones (optionally filtered by name)")
+	return cmd
 }
 
 // installedType is one type found in the repo's .smith/types.
@@ -57,6 +74,13 @@ type installedType struct {
 }
 
 func runTypes(cmd *cobra.Command, args []string) error {
+	remote, err := cmd.Flags().GetBool("remote")
+	if err != nil {
+		return err
+	}
+	if remote {
+		return runTypesRemote(cmd, args)
+	}
 	out := stdout(cmd)
 
 	cwd, err := os.Getwd()
@@ -299,6 +323,121 @@ func showTypeDetail(out io.Writer, installed []installedType, arg string, status
 		fmt.Fprintf(out, "  status: %s\n", s)
 	}
 	fmt.Fprintf(out, "  trust: %s\n", trustStatus(*found))
+	return nil
+}
+
+// remoteEntry is one offered type version plus the registry that would
+// serve it.
+type remoteEntry struct {
+	ref      typeref.TypeRef
+	desc     string
+	registry string
+}
+
+// runTypesRemote lists the types the repo's configured registries offer
+// (`smith types --remote`): path registries are walked on disk, index
+// registries serve their catalog, and git registries have no catalog by
+// design and are noted as not listable. Registries are consulted in sync's
+// resolution order (local path sources first); a ref offered by more than
+// one registry is shown only for the winner — the registry smith sync
+// would install it from. Listing is read-only: nothing is fetched beyond
+// the index catalogs, and nothing is installed or trusted.
+func runTypesRemote(cmd *cobra.Command, args []string) error {
+	out := stdout(cmd)
+
+	var nameFilter string
+	if len(args) == 1 {
+		arg := args[0]
+		if strings.Contains(arg, "@") {
+			return fmt.Errorf("--remote cannot show type details: run \"smith sync %s\" first, then \"smith types %s\"", arg, arg)
+		}
+		if !typeNamePattern.MatchString(arg) {
+			return fmt.Errorf("want <language>/<flavor>/<kind>, got %q", arg)
+		}
+		nameFilter = arg
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("smith types: %w", err)
+	}
+	repoRoot, err := discovery.FindRepoRoot(cwd)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(filepath.Join(repoRoot, cacheDirName, repoYMLName))
+	if err != nil {
+		return err
+	}
+	bases, err := registryBases(cfg, repoRoot)
+	if err != nil {
+		return err
+	}
+
+	client := &http.Client{Timeout: 30 * time.Second}
+
+	var entries []remoteEntry
+	seen := map[string]bool{}
+	for _, b := range bases {
+		var offered []syncpkg.RegistryEntry
+		switch {
+		case b.local != "":
+			entries0, warnings, err := syncpkg.ListPath(b.local)
+			if err != nil {
+				return err
+			}
+			for _, warning := range warnings {
+				fmt.Fprintf(out, "warning: %s\n", warning)
+			}
+			offered = entries0
+		case b.index != "":
+			idx, err := syncpkg.FetchIndex(context.Background(), client, b.index)
+			if err != nil {
+				return err
+			}
+			entries0, err := syncpkg.ListIndex(idx)
+			if err != nil {
+				return err
+			}
+			offered = entries0
+		default:
+			fmt.Fprintf(out, "note: registry %q is a git source and has no catalog — only index and path registries can be listed\n", b.name)
+			continue
+		}
+		for _, e := range offered {
+			key := e.Ref.String()
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			entries = append(entries, remoteEntry{ref: e.Ref, desc: e.Description, registry: b.name})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].ref.Name != entries[j].ref.Name {
+			return entries[i].ref.Name < entries[j].ref.Name
+		}
+		return entries[i].ref.Version < entries[j].ref.Version
+	})
+
+	shown := 0
+	for _, e := range entries {
+		if nameFilter != "" && e.ref.Name != nameFilter {
+			continue
+		}
+		if e.desc == "" {
+			fmt.Fprintf(out, "%s  [%s]\n", e.ref, e.registry)
+		} else {
+			fmt.Fprintf(out, "%s  %s  [%s]\n", e.ref, e.desc, e.registry)
+		}
+		shown++
+	}
+	if nameFilter != "" && shown == 0 {
+		return fmt.Errorf("type %q is not offered by any configured registry", nameFilter)
+	}
+	if shown == 0 {
+		fmt.Fprintln(out, "no types offered by the configured registries")
+	}
 	return nil
 }
 

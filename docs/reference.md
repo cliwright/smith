@@ -25,6 +25,7 @@
 | `smith types` | List installed types with lock and trust status: `[pinned / not pinned / hash mismatch — run smith sync, trusted / untrusted / stale]`. |
 | `smith types <name>` | List the installed versions of one type. |
 | `smith types <name>@<version>` | Full detail: description, tools, params, environment, targets, depends_on, status, trust. |
+| `smith types --remote [<name>]` | List what the configured registries offer instead of what's installed: one `name@version  description  [registry]` line per published version, in sync's resolution order (a ref offered by several registries shows only the winner). Index and path registries only — git registries have no catalog and are noted as not listable. `name@version` detail is installed-only: sync it first. |
 
 ## Trust
 

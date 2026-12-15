@@ -44,6 +44,21 @@ equivalent of a 404: Smith moves on to the next registry.
 If no registry has the type, the run stops with a clear error. Smith
 never guesses and never falls back to an unofficial source.
 
+## Browsing a registry
+
+`smith types --remote` lists what the configured registries offer — one
+`name@version  description  [registry]` line per published version,
+sorted for grepping, with an optional name filter
+(`smith types --remote python/astral/lib`). Registries resolve in sync's
+order (path sources first), and a ref offered by several registries is
+shown only for the one sync would install it from.
+
+Only `index` and `path` registries can be listed: the index *is* a
+catalog, and a path registry is a directory you can walk. A `git`
+registry has no catalog by design — no clone, no API — so it is noted as
+not listable. Browsing is read-only: nothing is installed, pinned, or
+trusted.
+
 ## Registry layout
 
 A registry is a directory tree:

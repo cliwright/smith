@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -391,5 +392,188 @@ func TestTypesBypassNote(t *testing.T) {
 	}
 	if !strings.HasPrefix(out, "SMITH_AUTO_TRUST=1 — trust model bypassed\n") {
 		t.Errorf("listing missing the bypass note:\n%s", out)
+	}
+}
+
+// writeRegistryShelf lays one type version down in registry layout under
+// root — the shape a path registry (and "smith smelt" output) has on disk.
+func writeRegistryShelf(t *testing.T, root string, pt *projecttype.ProjectType) {
+	t.Helper()
+	data, err := projecttype.Marshal(pt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, filepath.FromSlash(pt.Name), fmt.Sprintf("v%d", pt.Version))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "project-type.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTypesRemoteIndex(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"python/astral/lib@1": packFilesForTest(t, map[string]string{"project-type.json": testTypeContent}),
+		"go/std/tool@2":       packFilesForTest(t, map[string]string{"project-type.json": `{"name":"go/std/tool","version":2,"description":"x","tools":["go"],"targets":{"build":["go build ./..."]}}`}),
+	})
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}}, nil)
+	t.Chdir(repo)
+
+	out, err := run(t, "types", "--remote")
+	if err != nil {
+		t.Fatalf("types --remote: %v\noutput:\n%s", err, out)
+	}
+	// Sorted by name; the catalog carries the description.
+	want := `go/std/tool@2  test type  [cliwright]
+python/astral/lib@1  test type  [cliwright]
+`
+	if out != want {
+		t.Errorf("listing mismatch:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+func TestTypesRemotePath(t *testing.T) {
+	regDir := t.TempDir()
+	writeRegistryShelf(t, regDir, libTypeV1())
+	writeRegistryShelf(t, regDir, libTypeV2())
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"local", "path: " + regDir}}, nil)
+	t.Chdir(repo)
+
+	out, err := run(t, "types", "--remote")
+	if err != nil {
+		t.Fatalf("types --remote: %v\noutput:\n%s", err, out)
+	}
+	want := `python/astral/lib@1  Python library on the Astral toolchain (uv, ruff, ty)  [local]
+python/astral/lib@2  Python library, v2  [local]
+`
+	if out != want {
+		t.Errorf("listing mismatch:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+// A ref offered by several registries is shown only for the one sync would
+// install it from — local path registries win over remote ones regardless
+// of declared order.
+func TestTypesRemoteShadowing(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"python/astral/lib@1": packFilesForTest(t, map[string]string{"project-type.json": testTypeContent}),
+	})
+	regDir := t.TempDir()
+	writeRegistryShelf(t, regDir, libTypeV1())
+	writeRegistryShelf(t, regDir, workspaceType())
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{
+		{"cliwright", "index: " + f.url()},
+		{"local", "path: " + regDir},
+	}, nil)
+	t.Chdir(repo)
+
+	out, err := run(t, "types", "--remote")
+	if err != nil {
+		t.Fatalf("types --remote: %v\noutput:\n%s", err, out)
+	}
+	want := `python/astral/lib@1  Python library on the Astral toolchain (uv, ruff, ty)  [local]
+repo/uv/workspace@1  uv workspace root environment  [local]
+`
+	if out != want {
+		t.Errorf("listing mismatch:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+// A git registry has no catalog by design: it is noted as not listable and
+// never contacted.
+func TestTypesRemoteGitNotListable(t *testing.T) {
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "git: https://github.com/cliwright/types"}}, nil)
+	t.Chdir(repo)
+
+	out, err := run(t, "types", "--remote")
+	if err != nil {
+		t.Fatalf("types --remote: %v\noutput:\n%s", err, out)
+	}
+	want := `note: registry "cliwright" is a git source and has no catalog — only index and path registries can be listed
+no types offered by the configured registries
+`
+	if out != want {
+		t.Errorf("output mismatch:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+func TestTypesRemoteNameFilter(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"python/astral/lib@1": packFilesForTest(t, map[string]string{"project-type.json": testTypeContent}),
+		"go/std/tool@2":       packFilesForTest(t, map[string]string{"project-type.json": `{"name":"go/std/tool","version":2,"description":"x","tools":["go"],"targets":{"build":["go build ./..."]}}`}),
+	})
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}}, nil)
+	t.Chdir(repo)
+
+	out, err := run(t, "types", "--remote", "python/astral/lib")
+	if err != nil {
+		t.Fatalf("types --remote <name>: %v\noutput:\n%s", err, out)
+	}
+	want := "python/astral/lib@1  test type  [cliwright]\n"
+	if out != want {
+		t.Errorf("filtered listing mismatch:\n%s\nwant:\n%s", out, want)
+	}
+
+	if _, err := run(t, "types", "--remote", "rust/std/lib"); err == nil ||
+		!strings.Contains(err.Error(), "not offered by any configured registry") {
+		t.Errorf("unknown name error = %v, want the not-offered message", err)
+	}
+}
+
+// Type detail is installed-only: --remote with name@version points at sync.
+func TestTypesRemoteRejectsVersionDetail(t *testing.T) {
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "git: https://github.com/cliwright/types"}}, nil)
+	t.Chdir(repo)
+
+	_, err := run(t, "types", "--remote", "python/astral/lib@1")
+	if err == nil || !strings.Contains(err.Error(), `smith sync python/astral/lib@1`) {
+		t.Fatalf("error = %v, want the sync-first guidance", err)
+	}
+}
+
+func TestTypesRemoteNoRegistries(t *testing.T) {
+	// The repo-config schema requires registries to have at least one entry
+	// (minItems: 1), so "no registries" can never reach --remote: the config
+	// load fails first, naming the schema problem.
+	repo := t.TempDir()
+	smithDir := filepath.Join(repo, ".smith")
+	if err := os.MkdirAll(smithDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoYML := "version: 1\nname: mock\nregistries: []\nworkspace:\n  project_roots:\n    - libs\n"
+	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(repoYML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	_, err := run(t, "types", "--remote")
+	if err == nil || !strings.Contains(err.Error(), "registries") {
+		t.Fatalf("error = %v, want the schema's registries requirement", err)
+	}
+}
+
+// --remote ignores the installed cache entirely: an empty .smith/types is
+// not the empty-cache message.
+func TestTypesRemoteIgnoresInstalled(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"python/astral/lib@1": packFilesForTest(t, map[string]string{"project-type.json": testTypeContent}),
+	})
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}}, nil)
+	t.Chdir(repo)
+
+	out, err := run(t, "types", "--remote")
+	if err != nil {
+		t.Fatalf("types --remote: %v\noutput:\n%s", err, out)
+	}
+	if strings.Contains(out, "no project types installed") {
+		t.Errorf("--remote must not report on the installed cache:\n%s", out)
 	}
 }
