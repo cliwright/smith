@@ -73,8 +73,8 @@ Create a test project with a manifest that refs your type, then:
 
 ```sh
 smith sync        # installs your type straight off disk
-smith <project> build
-smith <project> build --env dev
+smith run <ns> <project> build
+smith run <ns> <project> build --env dev
 ```
 
 Because local sources and git sources share the fallback logic, an

@@ -112,15 +112,15 @@ Parsing is strict, on purpose:
 These checks run up front for the whole plan, so a bad file fails the run
 before half your projects have built.
 
-## Inspecting the result: `--context`
+## Inspecting the result: `context`
 
-`--context` shows the environment a run would use, without running
+`smith context` shows the environment a run would use, without running
 anything:
 
 ```sh
-smith --context                 # repo level
-smith payments --context        # one project
-smith payments test --context   # one target
+smith context                        # repo level
+smith context libs/payments          # one project
+smith context libs/payments test     # one target
 ```
 
 Output is sorted `KEY=VALUE` lines, each annotated with the layer that
@@ -135,7 +135,7 @@ SMITH_TARGET=test                       # computed
 ```
 
 It uses the same selector resolution, param merging, and error rules as a
-real run — if your dotenv files would fail, `--context` fails the same
+real run — if your dotenv files would fail, `context` fails the same
 way. Note that it shows the resolved environment, not your whole shell:
 variables that only exist in your OS environment do not appear.
 

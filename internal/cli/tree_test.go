@@ -26,8 +26,9 @@ func mustRefs(s string) manifest.TypeRefs {
 
 func project(dir, name, typ string) discovery.Project {
 	return discovery.Project{
-		Dir:      dir,
-		Manifest: &manifest.Manifest{Name: name, Types: mustRefs(typ)},
+		Dir:       dir,
+		Namespace: strings.Split(dir, "/")[0],
+		Manifest:  &manifest.Manifest{Name: name, Types: mustRefs(typ)},
 	}
 }
 
@@ -44,8 +45,9 @@ func projectWithDeps(dir, name, typ string, deps ...string) discovery.Project {
 		}
 	}
 	return discovery.Project{
-		Dir:      dir,
-		Manifest: &manifest.Manifest{Name: name, Types: mustRefs(typ), DependsOn: dependsOn},
+		Dir:       dir,
+		Namespace: strings.Split(dir, "/")[0],
+		Manifest:  &manifest.Manifest{Name: name, Types: mustRefs(typ), DependsOn: dependsOn},
 	}
 }
 
@@ -90,8 +92,8 @@ func TestRenderTreeDependencies(t *testing.T) {
 			Name:  "spam",
 			Types: mustRefs("python/astral/service@2"),
 			DependsOn: []manifest.Dependency{
-				{Project: "foobar", Targets: []string{"build"}, Before: []string{"build"}},
-				{Project: "foobar", Targets: []string{"test"}, Before: []string{"build"}},
+				{Project: "libs/foobar", Targets: []string{"build"}, Before: []string{"build"}},
+				{Project: "libs/foobar", Targets: []string{"test"}, Before: []string{"build"}},
 			},
 		},
 	}
@@ -108,7 +110,7 @@ func TestRenderTreeDependencies(t *testing.T) {
 	want := `smith-test-repo
 └── libs
     ├── foobar   (python/astral/service@2)
-    └── spam     (python/astral/service@2 -> foobar)
+    └── spam     (python/astral/service@2 -> libs/foobar)
 `
 	if buf.String() != want {
 		t.Errorf("renderTree output mismatch:\n%s\nwant:\n%s", buf.String(), want)
@@ -287,8 +289,8 @@ func writeSpamRepo(t *testing.T) string {
 	}
 	spamYML := "version: 1\nname: spam\ntype: python/astral/service@2\n" +
 		"depends_on:\n" +
-		"  - foobar\n" +
-		"  - project: foobar\n" +
+		"  - libs/foobar\n" +
+		"  - project: libs/foobar\n" +
 		"    targets: [test]\n" +
 		"    before: [build]\n"
 	if err := os.WriteFile(filepath.Join(spam, "smith.yml"), []byte(spamYML), 0o644); err != nil {
@@ -310,7 +312,7 @@ func TestTreeCommandDependencies(t *testing.T) {
 	want := fmt.Sprintf(`%s
 └── libs
     ├── foobar   (python/astral/service@2)
-    └── spam     (python/astral/service@2 -> foobar)
+    └── spam     (python/astral/service@2 -> libs/foobar)
 `, filepath.Base(repo))
 	if out != want {
 		t.Errorf("tree output mismatch:\n%s\nwant:\n%s", out, want)
@@ -331,11 +333,11 @@ func TestTreeCommandShowDeps(t *testing.T) {
 	want := fmt.Sprintf(`%s
 └── libs
     ├── foobar   (python/astral/service@2)
-    └── spam     (python/astral/service@2 -> foobar)
+    └── spam     (python/astral/service@2 -> libs/foobar)
 
 Dependencies:
-  spam → foobar   build → build
-  spam → foobar   test → build
+  libs/spam → libs/foobar   build → build
+  libs/spam → libs/foobar   test → build
 `, filepath.Base(repo))
 	if out != want {
 		t.Errorf("tree --show-deps output mismatch:\n%s\nwant:\n%s", out, want)
@@ -361,13 +363,13 @@ func TestTreeCommandShowDepsWithoutFlag(t *testing.T) {
 func TestRenderDepsSorted(t *testing.T) {
 	projects := []discovery.Project{
 		projectWithDeps("services/web", "web", "python/astral/service@2",
-			"database"),
-		projectWithDeps("libs/auth", "auth", "python/astral/lib@1", "util"),
+			"services/database"),
+		projectWithDeps("libs/auth", "auth", "python/astral/lib@1", "libs/util"),
 		project("libs/util", "util", "python/astral/lib@1"),
 	}
 	// web → database is explicit: migrate on the dependency before build here.
 	projects[0].Manifest.DependsOn[0] = manifest.Dependency{
-		Project: "database", Targets: []string{"migrate"}, Before: []string{"build"},
+		Project: "services/database", Targets: []string{"migrate"}, Before: []string{"build"},
 	}
 
 	var buf bytes.Buffer
@@ -375,8 +377,8 @@ func TestRenderDepsSorted(t *testing.T) {
 
 	want := `
 Dependencies:
-  auth → util   build → build
-  web → database   migrate → build
+  libs/auth → libs/util   build → build
+  services/web → services/database   migrate → build
 `
 	if buf.String() != want {
 		t.Errorf("renderDeps output mismatch:\n%s\nwant:\n%s", buf.String(), want)

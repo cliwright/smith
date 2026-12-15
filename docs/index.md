@@ -43,9 +43,10 @@ project-type.json says: build = these steps, test = these steps
 - **A dependency graph.** Project `depends_on` entries and type-level target
   dependencies merge into one graph. Smith runs targets in topological
   order and stops at the first failure.
-- **One command surface.** `smith build` builds every project that has a
-  `build` target, wherever it lives, in the right order. The same grammar
-  addresses one project, one namespace, or the whole repo.
+- **One command surface.** `smith run build` builds every project that has
+  a `build` target, wherever it lives, in the right order. The same verb
+  addresses one project, one namespace, or the whole repo — word count
+  picks the scope.
 - **Environments.** An `--env` selector picks dotenv overlays and reaches
   steps as `$SMITH_ENV`, so the same target can target dev or prod.
 - **Honest types.** Every type carries a hash from the registry to your lock

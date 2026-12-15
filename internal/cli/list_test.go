@@ -79,7 +79,7 @@ func TestListProjects(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
-		if out != "Projects:\n  alpha\n  zeta\n" {
+		if out != "Projects:\n  libs/alpha\n  libs/zeta\n" {
 			t.Errorf("%v output = %q, want sorted, indented project names", args, out)
 		}
 	}
@@ -100,8 +100,8 @@ func TestListProjectsDescriptions(t *testing.T) {
 		t.Fatalf("list -p: %v", err)
 	}
 	want := "Projects:\n" +
-		"  alpha  -- shared utilities library\n" +
-		"  beta\n"
+		"  libs/alpha  -- shared utilities library\n" +
+		"  libs/beta\n"
 	if out != want {
 		t.Errorf("list -p output = %q, want %q", out, want)
 	}
@@ -128,7 +128,7 @@ func TestListAll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list --all: %v\noutput:\n%s", err, out)
 	}
-	want := "alpha:build\nalpha:test\nbeta:lint\n"
+	want := "libs/alpha:build\nlibs/alpha:test\nlibs/beta:lint\n"
 	if out != want {
 		t.Errorf("list --all output = %q, want %q", out, want)
 	}

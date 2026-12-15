@@ -29,9 +29,9 @@ smith-shop
 └── images
     └── api-image      docker/bake/image@1
 
-$ smith payments test        # runs the type's test steps, deps first
-$ smith api build            # builds api and everything it depends on
-$ smith build                # builds every project in the repo, in order
+$ smith run libs payments test   # runs the type's test steps, deps first
+$ smith run apps api build       # builds api and everything it depends on
+$ smith run build                # builds every project in the repo, in order
 ```
 
 ## Why Smith

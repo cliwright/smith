@@ -12,15 +12,16 @@ finds the repo root by walking up from where you run it, so you can call
 ## Projects and the manifest
 
 A project is a directory with a `smith.yml`. Smith reads the name and type
-from the manifest, not from the directory name, and project names must be
-unique across the repo. The full field reference is in
+from the manifest, not from the directory name. A project's canonical
+reference is `<namespace>/<name>` — names must be unique within their
+namespace only. The full field reference is in
 [The smith.yml manifest](smith-yml.md); the short version:
 
 ```yaml
 version: 1
 name: payments
 type: python/astral/lib@1
-depends_on: [auth]
+depends_on: [libs/auth]
 params:
   python_version: "3.13"
 ```
@@ -31,12 +32,12 @@ the type owns the commands.
 ## Namespaces
 
 A namespace is the first path segment of a project root. `libs/auth` lives
-in namespace `libs`. Namespaces give you addressing (`smith libs auth
-test`) and grouping (`smith libs test` runs `test` on every project in
-`libs` that has one), but they carry no behavior. Two namespaced names are
-always unique, so most of the time you can drop the namespace: `smith auth
-test` works because project names are unique repo-wide. See
-[Running targets](running-targets.md).
+in namespace `libs`. Namespaces give you addressing (`smith run libs auth
+test`) and grouping (`smith run libs test` runs `test` on every project in
+`libs` that has one), but they carry no behavior. Uniqueness is per
+namespace: `libs/docs` and `apps/docs` coexist, and every reference —
+CLI argument, `depends_on` entry, workflow step — names the full
+`<namespace>/<name>` ref. See [Running targets](running-targets.md).
 
 ## Project types
 
@@ -67,16 +68,17 @@ Two mechanisms feed one graph:
 
 - **Type-level `depends_on`** wires targets inside one type: "our `test`
   runs after our `build`".
-- **Manifest `depends_on`** wires projects: `- auth` means auth's `build`
-  runs before this project's `build`; the explicit form
-  `{project, targets, before}` names any target pair. A second explicit
-  form wires in a [repo attachment](running-targets.md):
+- **Manifest `depends_on`** wires projects: `- libs/auth` means
+  libs/auth's `build` runs before this project's `build`; the explicit
+  form `{project: libs/auth, targets, before}` names any target pair. A
+  second explicit form wires in a [repo attachment](running-targets.md):
   `{repo: schemas, targets: [sync], before: [build]}` runs the
   `repo_targets` alias's `sync` target (at the repo root) before this
   project's `build` — the way "generated inputs exist before I build" is
   declared (e.g. syncing schema files into a lib).
 
-When you run `smith shop-api build`, Smith builds the transitive closure —
+When you run `smith run apps shop-api build`, Smith builds the transitive
+closure —
 all dependencies of `build`, in topological order, each node once. Cycles
 and references to missing targets are hard errors.
 
@@ -111,28 +113,36 @@ repo_targets:
 ```
 
 ```sh
-smith repo python lint
+smith run repo python lint
 ```
 
-Attachments never join a bare `smith <target>` run; you address them
+Attachments never join a bare `smith run <target>` run; you address them
 explicitly under the reserved `repo` namespace.
 
-## Services
+## Workflows
 
-A service is a named set of projects with one command for the whole set.
-You define it in a `services/*.yml` file:
+A workflow is a named, ordered set of cross-component target runs — the
+release-choreography layer, aimed at CI. You define it in a
+`workflows/*.yml` file:
 
 ```yaml
 version: 1
-name: shop
-components:
-  - project: shop-api
-  - project: payments
+name: release
+description: publish apples, then build and ship the fruit-basket image
+targets:
+  ship:
+    - libs/apples: [lint, test, publish]
+    - images/fruit-basket: [build, push, copy]
 ```
 
-Service targets come from a closed vocabulary — `build`, `test`, `lint`,
-`push`, `plan`, `deploy`, `destroy`. `smith services shop deploy` runs each
-component's `deploy` (or the target it maps to `deploy`), ordering by the
-projects' own `depends_on`. Components without the target are skipped and
-reported. `smith services shop graph` shows the component graph;
-`graph deploy` previews the execution order without running anything.
+Workflow targets are open (any names); each value is an ordered list of
+steps mapping one project ref to the targets run there. `smith run
+workflow release ship` runs the steps top to bottom, each through the
+ordinary closure — deduped, graph-ordered, env-resolved, trust-gated. A
+step naming a target the project lacks is a hard error, never a silent
+skip. `smith run workflow release graph ship` prints the execution order
+without running.
+
+The dividing rule: **`depends_on` is for inputs that are always true;
+workflows are for sequences that are only true when releasing.** See
+[Running targets](running-targets.md#workflows-release-choreography).

@@ -75,10 +75,10 @@ func runList(cmd *cobra.Command) error {
 		if err != nil {
 			return err
 		}
-		sort.Slice(projects, func(i, j int) bool { return projects[i].Manifest.Name < projects[j].Manifest.Name })
+		sort.Slice(projects, func(i, j int) bool { return projects[i].Ref() < projects[j].Ref() })
 		entries := make([]annotatedEntry, len(projects))
 		for i, p := range projects {
-			entries[i] = annotatedEntry{name: p.Manifest.Name, desc: p.Manifest.Description}
+			entries[i] = annotatedEntry{name: p.Ref(), desc: p.Manifest.Description}
 		}
 		fmt.Fprintln(out, "Projects:")
 		renderAnnotated(out, entries)
@@ -133,14 +133,14 @@ func runListAll(cmd *cobra.Command) error {
 	}
 	out := stdout(cmd)
 	projects := rc.allProjects()
-	sort.Slice(projects, func(i, j int) bool { return projects[i].Manifest.Name < projects[j].Manifest.Name })
+	sort.Slice(projects, func(i, j int) bool { return projects[i].Ref() < projects[j].Ref() })
 	for _, p := range projects {
 		rt, err := rc.typeFor(p)
 		if err != nil {
 			return err
 		}
 		for _, target := range sortedKeys(rt.ByTarget) {
-			fmt.Fprintf(out, "%s:%s\n", p.Manifest.Name, target)
+			fmt.Fprintf(out, "%s:%s\n", p.Ref(), target)
 		}
 	}
 	return nil

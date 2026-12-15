@@ -77,18 +77,18 @@ func plainDisplay(t *testing.T) {
 	t.Setenv("SMITH_PAGER", "")
 }
 
-func TestNsTypeHelpPlainOutput(t *testing.T) {
+func TestShowTypeHelpPlainOutput(t *testing.T) {
 	repo := helpFixture(t)
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "libs", "alpha", "help")
+	out, err := run(t, "show", "libs/alpha", "help")
 	if err != nil {
-		t.Fatalf("libs alpha help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show libs/alpha help: %v\noutput:\n%s", err, out)
 	}
 	typeDir := filepath.Join(repo, ".smith", "types", "mock", "std", "lib@v1")
 	for _, want := range []string{
-		"# alpha (type mock/std/lib@1)",
+		"# libs/alpha (type mock/std/lib@1)",
 		"test type",
 		"- working_dir: `project`",
 		"| `config_path` | ci/pyproject.toml — ruff config location |",
@@ -103,17 +103,17 @@ func TestNsTypeHelpPlainOutput(t *testing.T) {
 	}
 }
 
-func TestNsTargetHelpRendersStepsVarsAndProse(t *testing.T) {
+func TestShowTargetHelpRendersStepsVarsAndProse(t *testing.T) {
 	repo := helpFixture(t)
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "libs", "alpha", "build", "help")
+	out, err := run(t, "show", "libs/alpha", "build")
 	if err != nil {
-		t.Fatalf("libs alpha build help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show libs/alpha build: %v\noutput:\n%s", err, out)
 	}
 	for _, want := range []string{
-		"# alpha:build",
+		"# libs/alpha:build",
 		"lint and build",
 		"```sh\nuv run ruff check --config 'ci/pyproject.toml' .\nuv build\n```",
 		"## Vars used",
@@ -130,14 +130,14 @@ func TestNsTargetHelpRendersStepsVarsAndProse(t *testing.T) {
 	}
 }
 
-func TestNsTargetHelpWithoutFileShowsGeneratedOnly(t *testing.T) {
+func TestShowTargetHelpWithoutFileShowsGeneratedOnly(t *testing.T) {
 	repo := helpFixture(t)
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "libs", "alpha", "show", "help")
+	out, err := run(t, "show", "libs/alpha", "show")
 	if err != nil {
-		t.Fatalf("libs alpha show help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show libs/alpha show: %v\noutput:\n%s", err, out)
 	}
 	if !strings.Contains(out, "```sh\necho hi\n```") {
 		t.Errorf("target help missing the rendered steps:\n%s", out)
@@ -150,19 +150,19 @@ func TestNsTargetHelpWithoutFileShowsGeneratedOnly(t *testing.T) {
 	}
 }
 
-func TestNsTargetHelpUnknownTarget(t *testing.T) {
+func TestShowTargetHelpUnknownTarget(t *testing.T) {
 	repo := helpFixture(t)
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	_, err := run(t, "libs", "alpha", "nope", "help")
+	_, err := run(t, "show", "libs/alpha", "nope")
 	if err == nil || !strings.Contains(err.Error(), `has no target "nope"`) ||
 		!strings.Contains(err.Error(), "build") {
 		t.Fatalf("error = %v, want unknown-target error listing targets", err)
 	}
 }
 
-func TestNsHelpPipesThroughGlowAndPager(t *testing.T) {
+func TestShowHelpPipesThroughGlowAndPager(t *testing.T) {
 	repo := helpFixture(t)
 	t.Chdir(repo)
 
@@ -175,15 +175,15 @@ func TestNsHelpPipesThroughGlowAndPager(t *testing.T) {
 	useFakeLookPath(t, map[string]string{"glow": glow})
 	t.Setenv("SMITH_PAGER", pager)
 
-	out, err := run(t, "libs", "alpha", "help")
+	out, err := run(t, "show", "libs/alpha", "help")
 	if err != nil {
-		t.Fatalf("libs alpha help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show libs/alpha help: %v\noutput:\n%s", err, out)
 	}
 	paged, err := os.ReadFile(pagerLog)
 	if err != nil {
 		t.Fatalf("pager log missing: %v", err)
 	}
-	if !strings.Contains(string(paged), "# alpha (type mock/std/lib@1)") {
+	if !strings.Contains(string(paged), "# libs/alpha (type mock/std/lib@1)") {
 		t.Errorf("pager received:\n%s", paged)
 	}
 	if strings.Contains(string(paged), "GLOW-MARKER") {
@@ -201,7 +201,7 @@ func TestNsHelpPipesThroughGlowAndPager(t *testing.T) {
 	}
 }
 
-func TestNsHelpUsesSmithPagerOverride(t *testing.T) {
+func TestShowHelpUsesSmithPagerOverride(t *testing.T) {
 	repo := helpFixture(t)
 	t.Chdir(repo)
 
@@ -211,15 +211,15 @@ func TestNsHelpUsesSmithPagerOverride(t *testing.T) {
 	useFakeLookPath(t, nil) // no glow, no less/more
 	t.Setenv("SMITH_PAGER", pager)
 
-	out, err := run(t, "libs", "alpha", "show", "help")
+	out, err := run(t, "show", "libs/alpha", "show")
 	if err != nil {
-		t.Fatalf("libs alpha show help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show libs/alpha show: %v\noutput:\n%s", err, out)
 	}
 	paged, err := os.ReadFile(pagerLog)
 	if err != nil {
 		t.Fatalf("pager log missing: %v", err)
 	}
-	if !strings.Contains(string(paged), "# alpha:show") {
+	if !strings.Contains(string(paged), "# libs/alpha:show") {
 		t.Errorf("pager received:\n%s", paged)
 	}
 }
@@ -239,19 +239,19 @@ func TestRepoAttachmentHelp(t *testing.T) {
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "repo", "python", "help")
+	out, err := run(t, "show", "repo/python", "help")
 	if err != nil {
-		t.Fatalf("repo python help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show repo/python help: %v\noutput:\n%s", err, out)
 	}
 	if !strings.Contains(out, "Workspace prose.") {
 		t.Errorf("attachment type help missing the prose:\n%s", out)
 	}
 
-	out, err = run(t, "repo", "python", "setup", "help")
+	out, err = run(t, "show", "repo/python", "setup")
 	if err != nil {
-		t.Fatalf("repo python setup help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show repo/python setup: %v\noutput:\n%s", err, out)
 	}
-	if !strings.Contains(out, "# python:setup") || !strings.Contains(out, "```sh\necho setup\n```") {
+	if !strings.Contains(out, "# repo/python:setup") || !strings.Contains(out, "```sh\necho setup\n```") {
 		t.Errorf("attachment target help missing generated content:\n%s", out)
 	}
 }
@@ -300,23 +300,23 @@ func multiTypeHelpFixture(t *testing.T) string {
 	return repo
 }
 
-func TestNsTypeHelpMultiTypeComposesBlocks(t *testing.T) {
+func TestShowTypeHelpMultiTypeComposesBlocks(t *testing.T) {
 	repo := multiTypeHelpFixture(t)
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "libs", "alpha", "help")
+	out, err := run(t, "show", "libs/alpha", "help")
 	if err != nil {
-		t.Fatalf("libs alpha help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show libs/alpha help: %v\noutput:\n%s", err, out)
 	}
 	libDir := filepath.Join(repo, ".smith", "types", "mock", "std", "lib@v1")
 	docsDir := filepath.Join(repo, ".smith", "types", "mock", "std", "docs@v1")
 	for _, want := range []string{
-		"# alpha (type mock/std/lib@1)",
+		"# libs/alpha (type mock/std/lib@1)",
 		"| `config_path` | ci/pyproject.toml — build config location |",
 		"| `SMITH_TYPE_DIR` | " + libDir + " |",
 		"# Lib prose",
-		"\n---\n\n# alpha (type mock/std/docs@1)",
+		"\n---\n\n# libs/alpha (type mock/std/docs@1)",
 		"| `output_dir` | site — docs output dir |",
 		"| `SMITH_TYPE_DIR` | " + docsDir + " |",
 		"# Docs prose",
@@ -326,25 +326,25 @@ func TestNsTypeHelpMultiTypeComposesBlocks(t *testing.T) {
 		}
 	}
 	// Each block shows only ITS params (disjoint by composition).
-	libBlock := strings.Split(out, "# alpha (type mock/std/docs@1)")[0]
+	libBlock := strings.Split(out, "# libs/alpha (type mock/std/docs@1)")[0]
 	if strings.Contains(libBlock, "output_dir") {
 		t.Errorf("lib block leaks the docs param:\n%s", libBlock)
 	}
 }
 
-func TestNsTargetHelpMultiTypeNamesOwningRef(t *testing.T) {
+func TestShowTargetHelpMultiTypeNamesOwningRef(t *testing.T) {
 	repo := multiTypeHelpFixture(t)
 	t.Chdir(repo)
 	plainDisplay(t)
 
 	// docs belongs to the second type: the header names its ref and the
 	// right help file ships.
-	out, err := run(t, "libs", "alpha", "docs", "help")
+	out, err := run(t, "show", "libs/alpha", "docs")
 	if err != nil {
-		t.Fatalf("libs alpha docs help: %v\noutput:\n%s", err, out)
+		t.Fatalf("show libs/alpha docs: %v\noutput:\n%s", err, out)
 	}
 	for _, want := range []string{
-		"# alpha:docs (type mock/std/docs@1)",
+		"# libs/alpha:docs (type mock/std/docs@1)",
 		"```sh\nmkdocs build -d 'site'\n```",
 		"- `output_dir` = site",
 		"Docs prose.",
@@ -358,11 +358,11 @@ func TestNsTargetHelpMultiTypeNamesOwningRef(t *testing.T) {
 	repo2 := helpFixture(t)
 	t.Chdir(repo2)
 	plainDisplay(t)
-	out, err = run(t, "libs", "alpha", "build", "help")
+	out, err = run(t, "show", "libs/alpha", "build")
 	if err != nil {
 		t.Fatalf("single-type build help: %v", err)
 	}
-	if !strings.Contains(out, "# alpha:build\n") {
+	if !strings.Contains(out, "# libs/alpha:build\n") {
 		t.Errorf("single-type target help header changed:\n%s", out)
 	}
 }

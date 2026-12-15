@@ -66,7 +66,7 @@ func TestExecuteCachesSuccessfulRun(t *testing.T) {
 	}
 
 	// First run executes and records.
-	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan := cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	f := &fakeRunner{}
 	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
@@ -80,7 +80,7 @@ func TestExecuteCachesSuccessfulRun(t *testing.T) {
 	}
 
 	// Second run skips the node, marked cached.
-	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan = cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	var out strings.Builder
 	if _, err := plan.Execute(context.Background(), f, root, &out); err != nil {
@@ -89,7 +89,7 @@ func TestExecuteCachesSuccessfulRun(t *testing.T) {
 	if len(f.runs) != 1 {
 		t.Errorf("second run: %d runs, want 1 (cached)", len(f.runs))
 	}
-	if !strings.Contains(out.String(), "==> alpha:test (cached)") {
+	if !strings.Contains(out.String(), "==> libs/alpha:test (cached)") {
 		t.Errorf("second run output missing cached marker:\n%s", out.String())
 	}
 
@@ -97,7 +97,7 @@ func TestExecuteCachesSuccessfulRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "libs/alpha/main.py"), []byte("print('bye')\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan = cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("third Execute: %v", err)
@@ -122,7 +122,7 @@ func TestExecuteNoInputsNeverCached(t *testing.T) {
 
 	f := &fakeRunner{}
 	for i := range 2 {
-		plan := cachePlan(t, projects, types, []Node{{"alpha", "deploy"}}, root)
+		plan := cachePlan(t, projects, types, []Node{{"libs/alpha", "deploy"}}, root)
 		plan.Cache = store
 		if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 			t.Fatalf("Execute %d: %v", i, err)
@@ -131,7 +131,7 @@ func TestExecuteNoInputsNeverCached(t *testing.T) {
 	if len(f.runs) != 2 {
 		t.Errorf("target without inputs ran %d times over 2 executes, want 2", len(f.runs))
 	}
-	if _, ok := store.Get("alpha:deploy"); ok {
+	if _, ok := store.Get("libs/alpha:deploy"); ok {
 		t.Error("input-less target recorded a cache entry")
 	}
 }
@@ -151,14 +151,14 @@ func TestExecuteForceBypassesReadsButRecords(t *testing.T) {
 	f := &fakeRunner{}
 
 	// Populate the cache with a normal run.
-	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan := cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("warm Execute: %v", err)
 	}
 
 	// --force re-runs despite the warm cache…
-	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan = cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	plan.Force = true
 	var out strings.Builder
@@ -173,7 +173,7 @@ func TestExecuteForceBypassesReadsButRecords(t *testing.T) {
 	}
 
 	// …and a subsequent normal run is cached again (force still records).
-	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan = cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("post-force Execute: %v", err)
@@ -202,7 +202,7 @@ func TestExecuteDirtyPrerequisitePropagates(t *testing.T) {
 	f := &fakeRunner{}
 
 	warm := func() {
-		plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+		plan := cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 		plan.Cache = store
 		if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -248,14 +248,14 @@ func TestExecuteFailureRecordsNothingForFailedNode(t *testing.T) {
 	}
 	f := &fakeRunner{failOn: "echo test"}
 
-	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan := cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err == nil {
 		t.Fatal("Execute: want failure, got nil")
 	}
 
 	// The failed node recorded nothing…
-	if _, ok := store.Get("alpha:test"); ok {
+	if _, ok := store.Get("libs/alpha:test"); ok {
 		t.Error("failed node recorded a cache entry")
 	}
 	// …but the successful prerequisite's hash was persisted to disk.
@@ -263,7 +263,7 @@ func TestExecuteFailureRecordsNothingForFailedNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if _, ok := persisted.Get("alpha:build"); !ok {
+	if _, ok := persisted.Get("libs/alpha:build"); !ok {
 		t.Error("successful prerequisite's hash was not persisted after the abort")
 	}
 }
@@ -282,7 +282,7 @@ func TestExecuteCliArgsInvalidate(t *testing.T) {
 	}
 	f := &fakeRunner{}
 
-	plan := cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan := cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -290,7 +290,7 @@ func TestExecuteCliArgsInvalidate(t *testing.T) {
 
 	// SMITH_CLI_ARGS rides in the env fingerprint, so a "--" passthrough
 	// never reuses the plain run's cache.
-	plan = cachePlan(t, projects, types, []Node{{"alpha", "test"}}, root)
+	plan = cachePlan(t, projects, types, []Node{{"libs/alpha", "test"}}, root)
 	plan.Cache = store
 	plan.CliArgs = "--verbose"
 	if _, err := plan.Execute(context.Background(), f, root, &strings.Builder{}); err != nil {

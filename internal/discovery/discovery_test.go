@@ -184,13 +184,22 @@ func TestFindProjects(t *testing.T) {
 			want: []string{"libs/foo"},
 		},
 		{
-			name:  "duplicate project names fail naming both paths",
+			name:  "same name in different namespaces is fine",
 			roots: []string{"libs", "services"},
 			setup: func(t *testing.T, repo string) {
 				writeManifest(t, filepath.Join(repo, "libs", "dup"), "dup", "python/astral/lib@1")
 				writeManifest(t, filepath.Join(repo, "services", "dup"), "dup", "python/astral/lib@1")
 			},
-			wantErr: `duplicate project name "dup"`,
+			want: []string{"libs/dup", "services/dup"},
+		},
+		{
+			name:  "duplicate ref in one namespace fails naming both paths",
+			roots: []string{"libs"},
+			setup: func(t *testing.T, repo string) {
+				writeManifest(t, filepath.Join(repo, "libs", "dup"), "dup", "python/astral/lib@1")
+				writeManifest(t, filepath.Join(repo, "libs", "other", "dup"), "dup", "python/astral/lib@1")
+			},
+			wantErr: `duplicate project "libs/dup"`,
 		},
 		{
 			name:  "broken manifest fails with its path",
@@ -218,40 +227,48 @@ func TestFindProjects(t *testing.T) {
 			want: []string{},
 		},
 		{
-			name:  "dangling dependency names project and missing dependency",
+			name:  "bare dependency name is rejected with the migration hint",
 			roots: []string{"libs"},
 			setup: func(t *testing.T, repo string) {
 				writeManifestWithDeps(t, filepath.Join(repo, "libs", "spam"), "spam", "python/astral/service@2", "auth")
 			},
-			wantErr: `libs/spam/smith.yml: dependency "auth" does not match any project`,
+			wantErr: `libs/spam/smith.yml: dependency "auth" must be a namespaced project reference`,
+		},
+		{
+			name:  "dangling dependency names project and missing dependency",
+			roots: []string{"libs"},
+			setup: func(t *testing.T, repo string) {
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "spam"), "spam", "python/astral/service@2", "libs/auth")
+			},
+			wantErr: `libs/spam/smith.yml: dependency "libs/auth" does not match any project`,
 		},
 		{
 			name:  "self dependency is rejected",
 			roots: []string{"libs"},
 			setup: func(t *testing.T, repo string) {
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "spam"), "spam", "python/astral/service@2", "spam")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "spam"), "spam", "python/astral/service@2", "libs/spam")
 			},
-			wantErr: `libs/spam/smith.yml: project "spam" must not depend on itself`,
+			wantErr: `libs/spam/smith.yml: project "libs/spam" must not depend on itself`,
 		},
 		{
 			name:  "two project dependency cycle is rejected",
 			roots: []string{"libs"},
 			setup: func(t *testing.T, repo string) {
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-a"), "cyc-a", "python/astral/lib@1", "cyc-b")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-b"), "cyc-b", "python/astral/lib@1", "cyc-a")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-a"), "cyc-a", "python/astral/lib@1", "libs/cyc-b")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-b"), "cyc-b", "python/astral/lib@1", "libs/cyc-a")
 			},
-			wantErr: "libs/cyc-b/smith.yml: dependency cycle: cyc-a -> cyc-b -> cyc-a",
+			wantErr: "libs/cyc-b/smith.yml: dependency cycle: libs/cyc-a -> libs/cyc-b -> libs/cyc-a",
 		},
 		{
 			name:  "three project dependency cycle is rejected",
 			roots: []string{"libs"},
 			setup: func(t *testing.T, repo string) {
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-a"), "cyc-a", "python/astral/lib@1", "cyc-b")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-b"), "cyc-b", "python/astral/lib@1", "cyc-c")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-c"), "cyc-c", "python/astral/lib@1", "cyc-a")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-a"), "cyc-a", "python/astral/lib@1", "libs/cyc-b")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-b"), "cyc-b", "python/astral/lib@1", "libs/cyc-c")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-c"), "cyc-c", "python/astral/lib@1", "libs/cyc-a")
 			},
-			// The closing edge (cyc-c -> cyc-a) belongs to cyc-c.
-			wantErr: "libs/cyc-c/smith.yml: dependency cycle: cyc-a -> cyc-b -> cyc-c -> cyc-a",
+			// The closing edge (libs/cyc-c -> libs/cyc-a) belongs to cyc-c.
+			wantErr: "libs/cyc-c/smith.yml: dependency cycle: libs/cyc-a -> libs/cyc-b -> libs/cyc-c -> libs/cyc-a",
 		},
 		{
 			name:  "first cycle reported is deterministic",
@@ -259,21 +276,30 @@ func TestFindProjects(t *testing.T) {
 			setup: func(t *testing.T, repo string) {
 				// Two disjoint cycles; the sorted walk reports the one
 				// starting at the alphabetically first project.
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-b"), "cyc-b", "python/astral/lib@1", "cyc-a")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-a"), "cyc-a", "python/astral/lib@1", "cyc-b")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-d"), "cyc-d", "python/astral/lib@1", "cyc-c")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-c"), "cyc-c", "python/astral/lib@1", "cyc-d")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-b"), "cyc-b", "python/astral/lib@1", "libs/cyc-a")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-a"), "cyc-a", "python/astral/lib@1", "libs/cyc-b")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-d"), "cyc-d", "python/astral/lib@1", "libs/cyc-c")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "cyc-c"), "cyc-c", "python/astral/lib@1", "libs/cyc-d")
 			},
-			wantErr: "libs/cyc-b/smith.yml: dependency cycle: cyc-a -> cyc-b -> cyc-a",
+			wantErr: "libs/cyc-b/smith.yml: dependency cycle: libs/cyc-a -> libs/cyc-b -> libs/cyc-a",
+		},
+		{
+			name:  "cross-namespace dependency resolves",
+			roots: []string{"libs", "apps"},
+			setup: func(t *testing.T, repo string) {
+				writeManifest(t, filepath.Join(repo, "libs", "auth"), "auth", "python/astral/lib@1")
+				writeManifestWithDeps(t, filepath.Join(repo, "apps", "api"), "api", "python/astral/service@2", "libs/auth")
+			},
+			want: []string{"apps/api", "libs/auth"},
 		},
 		{
 			name:  "diamond is not a cycle",
 			roots: []string{"libs"},
 			setup: func(t *testing.T, repo string) {
 				writeManifestWithDeps(t, filepath.Join(repo, "libs", "base"), "base", "python/astral/lib@1")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "left"), "left", "python/astral/lib@1", "base")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "right"), "right", "python/astral/lib@1", "base")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "top"), "top", "python/astral/lib@1", "left", "right")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "left"), "left", "python/astral/lib@1", "libs/base")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "right"), "right", "python/astral/lib@1", "libs/base")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "top"), "top", "python/astral/lib@1", "libs/left", "libs/right")
 			},
 			want: []string{"libs/base", "libs/left", "libs/right", "libs/top"},
 		},
@@ -282,7 +308,7 @@ func TestFindProjects(t *testing.T) {
 			roots: []string{"libs"},
 			setup: func(t *testing.T, repo string) {
 				writeManifestWithDeps(t, filepath.Join(repo, "libs", "ham"), "ham", "python/astral/lib@1")
-				writeManifestWithDeps(t, filepath.Join(repo, "libs", "spam"), "spam", "python/astral/lib@1", "ham", "ham")
+				writeManifestWithDeps(t, filepath.Join(repo, "libs", "spam"), "spam", "python/astral/lib@1", "libs/ham", "libs/ham")
 			},
 			want: []string{"libs/ham", "libs/spam"},
 		},
@@ -302,8 +328,8 @@ func TestFindProjects(t *testing.T) {
 				if !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("error = %q, want substring %q", err, tt.wantErr)
 				}
-				if tt.name == "duplicate project names fail naming both paths" &&
-					(!strings.Contains(err.Error(), "libs/dup") || !strings.Contains(err.Error(), "services/dup")) {
+				if tt.name == "duplicate ref in one namespace fails naming both paths" &&
+					(!strings.Contains(err.Error(), "libs/dup") || !strings.Contains(err.Error(), "libs/other/dup")) {
 					t.Errorf("error = %q, want it to name both paths", err)
 				}
 				return

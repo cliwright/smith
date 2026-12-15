@@ -25,7 +25,8 @@ import (
 	"github.com/cliwright/smith/internal/term"
 )
 
-// Node is one unit of execution: a named target of a named project.
+// Node is one unit of execution: a named target of a project, addressed by
+// its canonical ref (<namespace>/<name>, or repo/<alias> for attachments).
 type Node struct {
 	Project string
 	Target  string
@@ -115,13 +116,13 @@ type Runner interface {
 // Plan is a built, topologically ordered target graph ready to execute.
 type Plan struct {
 	order    []Node
-	resolved map[string]*Resolved         // by project name
-	dirs     map[string]string            // project name → absolute project dir
-	projects map[string]discovery.Project // by project name
-	params   map[string]map[string]string // project name → merged main-type params
+	resolved map[string]*Resolved         // by project ref
+	dirs     map[string]string            // project ref → absolute project dir
+	projects map[string]discovery.Project // by project ref
+	params   map[string]map[string]string // project ref → merged main-type params
 	edges    map[Node][]Node              // node → its in-run prerequisites
 	// includeParams holds each project's per-namespace merged include
-	// params (project name → namespace → params); a namespaced target
+	// params (project ref → namespace → params); a namespaced target
 	// renders against its owning include's scope, never the main params.
 	includeParams map[string]map[string]map[string]string
 
@@ -185,18 +186,20 @@ func (p *Plan) TypeRefs() []string {
 // to the step env): the passthrough tokens are invocation-scoped but known
 // at parse time, so types may template it unconditionally — it is always
 // defined, "" when no "--" was given.
-var ReservedTemplateVars = []string{"SMITH_REPO_ROOT", "SMITH_PROJECT", "SMITH_PROJECT_DIR", "SMITH_TYPE_DIR", "SMITH_CLI_ARGS"}
+var ReservedTemplateVars = []string{"SMITH_REPO_ROOT", "SMITH_PROJECT", "SMITH_NAMESPACE", "SMITH_PROJECT_DIR", "SMITH_TYPE_DIR", "SMITH_CLI_ARGS"}
 
-// ComputedVars builds the reserved template context for one project. dir is
-// the project directory relative to the (absolute) repo root; typeDir is
-// the absolute installed directory of the project's type (.smith/types
-// <name>@v<N>), the anchor for type-shipped scripts and help; cliArgs is
-// the shell-quoted "--" passthrough ("" when absent).
-func ComputedVars(absRoot, dir, project, typeDir, cliArgs string) map[string]string {
+// ComputedVars builds the reserved template context for one project: the
+// bare project name (SMITH_PROJECT — unambiguous inside the project's own
+// run) and its namespace (SMITH_NAMESPACE) come from the discovered project;
+// typeDir is the absolute installed directory of the project's type
+// (.smith/types <name>@v<N>), the anchor for type-shipped scripts and help;
+// cliArgs is the shell-quoted "--" passthrough ("" when absent).
+func ComputedVars(absRoot string, p discovery.Project, typeDir, cliArgs string) map[string]string {
 	return map[string]string{
 		"SMITH_REPO_ROOT":   absRoot,
-		"SMITH_PROJECT":     project,
-		"SMITH_PROJECT_DIR": filepath.Join(absRoot, filepath.FromSlash(dir)),
+		"SMITH_PROJECT":     p.Manifest.Name,
+		"SMITH_NAMESPACE":   p.Namespace,
+		"SMITH_PROJECT_DIR": filepath.Join(absRoot, filepath.FromSlash(p.Dir)),
 		"SMITH_TYPE_DIR":    typeDir,
 		"SMITH_CLI_ARGS":    cliArgs,
 	}
@@ -209,7 +212,7 @@ var missingKeyPattern = regexp.MustCompile(`map has no entry for key "([^"]+)"`)
 // message, an unknown var a naming one, anything else the raw error with
 // project/key/type context.
 func phaseAError(p discovery.Project, t *projecttype.ProjectType, key string, err error) error {
-	where := fmt.Sprintf("project %q (type %s@%d) param %q", p.Manifest.Name, t.Name, t.Version, key)
+	where := fmt.Sprintf("project %q (type %s@%d) param %q", p.Ref(), t.Name, t.Version, key)
 	if m := missingKeyPattern.FindStringSubmatch(err.Error()); m != nil {
 		missing := m[1]
 		if _, declared := t.Params[missing]; declared {
@@ -250,9 +253,9 @@ func ResolveParams(absRoot string, p discovery.Project, rt *Resolved, cliArgs st
 		owner, declared := rt.ByParam[key]
 		if !declared {
 			return nil, nil, fmt.Errorf("project %q (%s) sets param %q, which the type does not declare",
-				p.Manifest.Name, rt.TypeLabel(), key)
+				p.Ref(), rt.TypeLabel(), key)
 		}
-		rendered, err := projecttype.RenderTemplate(p.Manifest.Params[key], ComputedVars(absRoot, p.Dir, p.Manifest.Name, rt.Dirs[ref(owner)], cliArgs))
+		rendered, err := projecttype.RenderTemplate(p.Manifest.Params[key], ComputedVars(absRoot, p, rt.Dirs[ref(owner)], cliArgs))
 		if err != nil {
 			return nil, nil, phaseAError(p, owner, key, err)
 		}
@@ -277,9 +280,9 @@ func ResolveParams(absRoot string, p discovery.Project, rt *Resolved, cliArgs st
 		for _, key := range overrides {
 			if _, declared := t.Params[key]; !declared {
 				return nil, nil, fmt.Errorf("project %q include %q (type %s) sets param %q, which the type does not declare",
-					p.Manifest.Name, ns, ref(t), key)
+					p.Ref(), ns, ref(t), key)
 			}
-			rendered, err := projecttype.RenderTemplate(entry.Params[key], ComputedVars(absRoot, p.Dir, p.Manifest.Name, rt.Dirs[ref(t)], cliArgs))
+			rendered, err := projecttype.RenderTemplate(entry.Params[key], ComputedVars(absRoot, p, rt.Dirs[ref(t)], cliArgs))
 			if err != nil {
 				return nil, nil, phaseAError(p, t, key, err)
 			}
@@ -307,7 +310,7 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 
 	byName := make(map[string]discovery.Project, len(projects))
 	for _, p := range projects {
-		byName[p.Manifest.Name] = p
+		byName[p.Ref()] = p
 	}
 
 	resolved := map[string]*Resolved{}
@@ -444,7 +447,7 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 		}
 	}
 	for _, p := range projects {
-		plan.dirs[p.Manifest.Name] = p.Dir
+		plan.dirs[p.Ref()] = p.Dir
 	}
 	return plan, nil
 }
@@ -599,7 +602,7 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 		for key, value := range params {
 			context[key] = value
 		}
-		for key, value := range ComputedVars(absRoot, p.dirs[n.Project], n.Project, rt.Dirs[ref(t)], p.CliArgs) {
+		for key, value := range ComputedVars(absRoot, p.projects[n.Project], rt.Dirs[ref(t)], p.CliArgs) {
 			context[key] = value
 		}
 
@@ -777,7 +780,8 @@ func (p *Plan) stepLayers(n Node, rt *Resolved, t *projecttype.ProjectType, cont
 	}
 	env = append(env,
 		"SMITH_REPO_ROOT="+context["SMITH_REPO_ROOT"],
-		"SMITH_PROJECT="+n.Project,
+		"SMITH_PROJECT="+context["SMITH_PROJECT"],
+		"SMITH_NAMESPACE="+context["SMITH_NAMESPACE"],
 		"SMITH_TARGET="+n.Target,
 		"SMITH_TYPE_DIR="+rt.Dirs[ref(t)],
 		"SMITH_CLI_ARGS="+p.CliArgs,

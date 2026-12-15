@@ -2,9 +2,11 @@
 # what the project IS, never how it is built (that's the project type's job).
 version: 1
 
-# Required. The canonical dependency identifier — other projects declare
-# dependencies on this name, not on filesystem paths. Must be unique across
-# the repository; Smith fails discovery on duplicate names.
+# Required. The canonical dependency identifier is <namespace>/<name> — the
+# namespace is the first segment of the project's directory path, the name is
+# this field. Other projects declare dependencies on the ref, not on
+# filesystem paths. Names must be unique within their namespace; Smith fails
+# discovery on duplicate refs.
 name: smith
 
 # Optional. One-line purpose statement — shown by smith --description and
@@ -17,13 +19,14 @@ params:
   binary: smith
   dest: "{{.SMITH_REPO_ROOT}}/bin"
 
-# Optional. Dependencies on other projects, by name. Smith runs `targets` on
-# the DEPENDENCY project before `before` targets on THIS project, then merges
-# everything into the repo's target graph.
+# Optional. Dependencies on other projects, by namespaced ref
+# (<namespace>/<name>). Smith runs `targets` on the DEPENDENCY project before
+# `before` targets on THIS project, then merges everything into the repo's
+# target graph.
 #
 # Two forms, one list:
-#   - auth                        # sugar: auth:build before this project's build
-#   - project: database           # explicit form
+#   - libs/auth                     # sugar: libs/auth:build before this project's build
+#   - project: libs/database        # explicit form
 #     targets: [test, lint, build]  # run these on the dependency...
 #     before: [build]               # ...before these run here (both default: [build])
 depends_on: []

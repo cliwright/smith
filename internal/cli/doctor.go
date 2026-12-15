@@ -115,7 +115,7 @@ func runDoctor(cmd *cobra.Command) error {
 			}
 			switch status {
 			case trust.Untrusted:
-				warnings = append(warnings, fmt.Sprintf("type %s (used by %s) is not trusted — vet it (smith <ns> <name> help), then: smith trust %s", refKey, label, refKey))
+				warnings = append(warnings, fmt.Sprintf("type %s (used by %s) is not trusted — vet it (smith show <ns>/<name> help), then: smith trust %s", refKey, label, refKey))
 				trustWarned[refKey] = true
 			case trust.Stale:
 				warnings = append(warnings, fmt.Sprintf("type %s (used by %s) is stale — content changed since it was trusted; re-vet and re-trust: smith trust %s", refKey, label, refKey))
@@ -158,10 +158,10 @@ func runDoctor(cmd *cobra.Command) error {
 		addNeeder(needers, tool, "repo")
 	}
 	for _, p := range rc.projects {
-		collect(p.Manifest.Name, p)
+		collect(p.Ref(), p)
 	}
 	for _, a := range rc.attachments() {
-		collect("repo:"+a.Manifest.Name, a)
+		collect("repo/"+a.Manifest.Name, a)
 	}
 
 	if trust.Bypassed() {
@@ -245,7 +245,7 @@ func probeEnv(repoRoot string, p discovery.Project, rt *targetrun.Resolved, t *p
 	for key, value := range params {
 		context[key] = value
 	}
-	for key, value := range targetrun.ComputedVars(repoRoot, p.Dir, p.Manifest.Name, typeDir, "") {
+	for key, value := range targetrun.ComputedVars(repoRoot, p, typeDir, "") {
 		context[key] = value
 	}
 	keys := make([]string, 0, len(t.Environment))

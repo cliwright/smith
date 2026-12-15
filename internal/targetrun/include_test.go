@@ -53,7 +53,8 @@ func mkIncludeProject(dir, name, typ, ns, includeRef string, params, env map[str
 		panic(err)
 	}
 	return discovery.Project{
-		Dir: dir,
+		Dir:       dir,
+		Namespace: nsOf(dir),
 		Manifest: &manifest.Manifest{
 			Name:     name,
 			Types:    mustRefs(typ),
@@ -76,7 +77,7 @@ func includeFixture(t *testing.T) (discovery.Project, *Resolved) {
 func buildIncludePlan(t *testing.T, p discovery.Project, rt *Resolved, target string) *Plan {
 	t.Helper()
 	typeFor := func(discovery.Project) (*Resolved, error) { return rt, nil }
-	plan, err := Build([]discovery.Project{p}, typeFor, []Node{{Project: "alpha", Target: target}}, t.TempDir(), "")
+	plan, err := Build([]discovery.Project{p}, typeFor, []Node{{Project: "libs/alpha", Target: target}}, t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -95,7 +96,7 @@ func TestIncludeNamespacedExecution(t *testing.T) {
 	if _, err := plan.Execute(context.Background(), f, t.TempDir(), &out); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if !slices.Equal(plan.Order(), []Node{{Project: "alpha", Target: "changelog.build"}}) {
+	if !slices.Equal(plan.Order(), []Node{{Project: "libs/alpha", Target: "changelog.build"}}) {
 		t.Errorf("order = %v", plan.Order())
 	}
 	if f.runs[0].step != "echo cliff-1.2.3" {
@@ -120,8 +121,8 @@ func TestIncludeInternalDependsOnClosure(t *testing.T) {
 	plan := buildIncludePlan(t, p, rt, "changelog.release")
 
 	want := []Node{
-		{Project: "alpha", Target: "changelog.build"},
-		{Project: "alpha", Target: "changelog.release"},
+		{Project: "libs/alpha", Target: "changelog.build"},
+		{Project: "libs/alpha", Target: "changelog.release"},
 	}
 	if !slices.Equal(plan.Order(), want) {
 		t.Errorf("order = %v, want %v", plan.Order(), want)

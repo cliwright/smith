@@ -18,8 +18,8 @@
 | Command | What it does |
 |---|---|
 | `smith list` | Print the declared namespaces (project roots) plus the reserved `repo`, under a "Project directories:" heading, each annotated `name -- description` from the root's optional `description:` key in repo.yml. |
-| `smith list --projects` / `-p` | Print every discovered project, sorted, annotated with its smith.yml `description:` when set. Cheap discovery only. |
-| `smith list --all` | Print every target in the workspace as `name:target` lines (grep-able index; machine-plain). Resolves types; needs a synced lock. |
+| `smith list --projects` / `-p` | Print every discovered project as its `<ns>/<name>` ref, sorted, annotated with its smith.yml `description:` when set. Cheap discovery only. |
+| `smith list --all` | Print every target in the workspace as `ns/name:target` lines (grep-able index; machine-plain). Resolves types; needs a synced lock. |
 | `smith tree` | Print the discovered repo: roots, projects, type refs, dependencies. |
 | `smith tree --show-deps` | Add a `Dependencies:` section with one line per `depends_on` entry. |
 | `smith types` | List installed types with lock and trust status: `[pinned / not pinned / hash mismatch — run smith sync, trusted / untrusted / stale]`. |
@@ -46,45 +46,44 @@ the marker stale and re-triggers the gate. `SMITH_AUTO_TRUST=1` bypasses
 the gate — the CI escape hatch; set it in the workflow environment, not a
 shell profile. Inspection never blocks on trust: `smith trust` lists
 statuses, `smith types` annotates them, `smith doctor` reports them, and
-`tree` / `list` / `help` / `--context` stay usable on an untrusted repo.
+`tree` / `list` / `show` / `context` stay usable on an untrusted repo.
 
 ## Running
 
-All run commands accept `--env <name>` and `--context`.
+All runs go through the `run` verb; word count selects the scope. Project
+references are always namespaced (`<namespace>/<name>`). Runs accept
+`--env <name>`.
 
 | Command | What it does |
 |---|---|
-| `smith <name>` | List one project's targets: a ` -- name - description -- ` banner (smith.yml `description:`, bold on a terminal) then a `targets:` section with indented `name -- description` lines. |
-| `smith <name> <target>` | Run a target on one project, dependencies first. Works with or without the namespace: `smith libs auth test` ≡ `smith auth test`. |
-| `smith <name> help` / `smith <name> <target> help` | Show generated help (variables, rendered steps) plus the type's `help/*.md`, via `glow` and a pager when available. |
-| `smith <ns> <target>` | Run a target on every project in the namespace that declares it; others are skipped and reported. |
-| `smith <target>` | Run a target repo-wide, in dependency order. |
-| `smith <name> <target> -- <args…>` | Pass everything after `--` to the steps as `$SMITH_CLI_ARGS` (also `{{.SMITH_CLI_ARGS}}`). |
-| `smith <name> impact` | Print the project's transitive dependents, one per line, dependency-first (seed first). Pure graph inspection — works with nothing installed. |
-| `smith <name> impact <target>` | Run `<target>` over the downstream closure as one plan: seed first, closure members without the target skipped and reported (`ran 3, skipped 1 … downstream of "oranges"`); the trust gate and fail-fast apply. `impact` is reserved, like `list`/`help`. |
-| `smith repo` / `smith repo list` | List attachment aliases. |
-| `smith repo <alias> <target>` | Run an attachment (repo-level target). |
-| `smith services` / `smith services list` | List service definitions. |
-| `smith services <name>` | Show one service's components and their targets. |
-| `smith services <name> <target>` | Run a service target (`build`, `test`, `lint`, `push`, `plan`, `deploy`, `destroy`) across components. |
-| `smith services <name> graph` | Show the component dependency graph. |
-| `smith services <name> graph <target>` | Preview the execution order for a service target; builds the plan but never runs it. |
-| `smith --context` · `smith <name> --context` · `smith <name> <target> --context` | Print the resolved environment for the repo, a project, or a target instead of running. |
+| `smith run <target>` | Run a target repo-wide, in dependency order. |
+| `smith run <ns> <target>` | Run a target on every project in the namespace that declares it; others are skipped and reported. |
+| `smith run <ns> <name> <target>` | Run a target on one project, dependencies first. |
+| `smith run … -- <args…>` | Pass everything after `--` to the steps as `$SMITH_CLI_ARGS` (also `{{.SMITH_CLI_ARGS}}`). |
+| `smith run repo <alias> <target>` | Run an attachment (repo-level target). |
+| `smith run workflow` | List the repo's workflows. |
+| `smith run workflow <name>` | Show one workflow's targets and steps. |
+| `smith run workflow <name> <target>` | Run a workflow target: its steps top to bottom, each through the ordinary closure. |
+| `smith run workflow <name> graph <target>` | Preview the execution order for a workflow target; builds the plans but never runs them. |
+| `smith show <ns>/<name>` | List one project's targets: a ` -- ns/name - description -- ` banner (smith.yml `description:`, bold on a terminal) then a `targets:` section with indented `name -- description` lines. Repo attachments are addressable as `repo/<alias>`. |
+| `smith show <ns>/<name> help` | Show the type's help document (variables, environment) plus its `help/project.md`, via `glow` and a pager when available. |
+| `smith show <ns>/<name> <target>` | Show one target's help: rendered steps, vars used, plus the type's `help/<target>.md`. |
+| `smith impact <ns>/<name>` | Print the project's transitive dependents, one ref per line, dependency-first (seed first). Pure graph inspection — works with nothing installed. |
+| `smith impact <ns>/<name> <target>` | Run `<target>` over the downstream closure as one plan: seed first, closure members without the target skipped and reported (`ran 3, skipped 1 … downstream of "libs/oranges"`); the trust gate and fail-fast apply. |
+| `smith context` · `smith context <ns>/<name> [<target>]` | Print the resolved environment for the repo or one project/target instead of running. |
 
 ## Global flags
 
 | Flag | Effect |
 |---|---|
 | `--env <name>` | Select the environment. Beats `$SMITH_ENV` and `smith_env.default`. |
-| `--context` | Show the resolved environment for the addressed scope. |
 | `--parallel N` | Accepted for future use; today Smith warns and runs serially. Long form only. |
 | `--force`, `-f` | Bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache). On `smith sync` the flag is a local flag — clean-slate re-fetch — and shadows this meaning. |
 | `--silent` | Suppress the `$ command` echo of each step; headers, status lines, and step output are unaffected. |
-| `--description`, `-d` | Print the addressed project's `description:` from its smith.yml (`smith <name> -d` or `smith <ns> <name> -d`). |
 
 ## Run output
 
-A run prints a header per node (`==> project:target`, ` (cached)` when
+A run prints a header per node (`==> ns/name:target`, ` (cached)` when
 skipped), a `$` echo before each step (green on a terminal), a status line
 with duration (`✓` success, `✗` before the fail-fast abort), and a final
 summary — `ran N[, cached M][, skip reports] — 0.4s`, where `ran` counts
@@ -96,7 +95,8 @@ terminal and `NO_COLOR` is unset; piped output is plain.
 - All output goes to stdout; runs are serial and fail-fast.
 - Errors describe themselves and suggest the fix (`smith list`, `smith
   sync`); Smith never dumps a usage tree for runtime errors.
-- Reserved words: `repo`, `services` (namespaces), `list`, `help`, `impact`
-  (grammar positions), `graph` (inside `services <name>`). Command names
-  beat same-named projects.
+- Reserved words live only after `run`: `repo` and `workflow` (synthetic
+  namespaces), `graph` (inside `run workflow <name>`), plus `help` in
+  `show`'s target position. Subcommand names never collide with projects —
+  the run grammar is closed.
 - Exact matches only; no fuzzy guessing.

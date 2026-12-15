@@ -1,10 +1,11 @@
 // Package manifest loads and saves smith.yml, the per-project manifest.
 //
 // Like package config it preserves comments across Load/Save via the
-// yaml.Node tree. depends_on accepts two forms in one list: a bare project
-// name (sugar: dep's "build" before this project's "build") or a mapping
-// naming either a project or a repo attachment alias (repo key), with
-// targets and before keys (both default to [build]). type accepts one ref
+// yaml.Node tree. depends_on accepts two forms in one list: a namespaced
+// project reference <namespace>/<name> (sugar: dep's "build" before this
+// project's "build") or a mapping naming either a project ref or a repo
+// attachment alias (repo key), with targets and before keys (both default
+// to [build]). type accepts one ref
 // as a bare string (sugar) or several as a list (deprecated in favor of
 // include). include maps a namespace to an attached capability type — a
 // bare ref (sugar) or a mapping with the ref plus scoped params/environment
@@ -37,7 +38,7 @@ type Manifest struct {
 	Params    map[string]string `json:"params,omitempty" yaml:"params,omitempty"`
 	// Description is a one-line purpose statement — what the project is, so
 	// list views and agents can say why it exists without reading the type.
-	// Shown by smith <name> --description.
+	// Shown by smith show <ns>/<name>.
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	// Environment extras for this project's target steps; values are Go
 	// templates over the merged params.
@@ -126,8 +127,9 @@ func (in Include) MarshalYAML() (any, error) {
 // Dependency is one entry of depends_on. The sugar string form and the
 // explicit mapping form both decode into this single type; Targets and
 // Before always hold at least one entry (defaulting to [build]). The
-// explicit form names either a project or a repo attachment (the repo key
-// carries a repo_targets alias) — exactly one of Project/Repo is set.
+// explicit form names either a project (a namespaced <namespace>/<name>
+// ref) or a repo attachment (the repo key carries a repo_targets alias) —
+// exactly one of Project/Repo is set.
 type Dependency struct {
 	Project string   `json:"project,omitempty" yaml:"project,omitempty"`
 	Repo    string   `json:"repo,omitempty" yaml:"repo,omitempty"`
@@ -135,12 +137,13 @@ type Dependency struct {
 	Before  []string `json:"before,omitempty" yaml:"before,omitempty"`
 }
 
-// Name is the dependency's address in the execution graph: the project name,
-// or the repo_targets alias for a repo attachment (attachment synthetic
-// manifests carry their alias as their name).
+// Name is the dependency's address in the execution graph: the namespaced
+// project ref, or the repo_targets alias prefixed with the reserved repo
+// namespace for a repo attachment (attachment synthetic projects carry the
+// "repo" namespace, so both resolve through the same project map).
 func (d Dependency) Name() string {
 	if d.Repo != "" {
-		return d.Repo
+		return "repo/" + d.Repo
 	}
 	return d.Project
 }

@@ -70,14 +70,14 @@ func TestNsIncludeRunNamespacedTarget(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	out, err := run(t, "libs", "alpha", "changelog.build")
+	out, err := run(t, "run", "libs", "alpha", "changelog.build")
 	if err != nil {
 		t.Fatalf("changelog.build: %v\noutput:\n%s", err, out)
 	}
 	if !slices.Equal(f.runs, []string{"echo cliff-build-1.2.3"}) {
 		t.Errorf("steps = %v, want the include's param scope (override 1.2.3)", f.runs)
 	}
-	if !strings.Contains(out, "==> alpha:changelog.build") {
+	if !strings.Contains(out, "==> libs/alpha:changelog.build") {
 		t.Errorf("output missing namespaced node header:\n%s", out)
 	}
 
@@ -111,7 +111,7 @@ func TestNsIncludeMainScopeUnaffected(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	if _, err := run(t, "libs", "alpha", "build"); err != nil {
+	if _, err := run(t, "run", "libs", "alpha", "build"); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	if !slices.Equal(f.runs, []string{"echo lib-build-9.9.9"}) {
@@ -137,7 +137,7 @@ func TestNsIncludeInternalDependsOn(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	if _, err := run(t, "libs", "alpha", "changelog.release"); err != nil {
+	if _, err := run(t, "run", "libs", "alpha", "changelog.release"); err != nil {
 		t.Fatalf("changelog.release: %v", err)
 	}
 	want := []string{"echo cliff-build-1.2.3", "echo cliff-release"}
@@ -152,11 +152,11 @@ func TestNsIncludeListGroups(t *testing.T) {
 	repo := includeFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "libs", "alpha", "list")
+	out, err := run(t, "show", "libs/alpha")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	want := "\n -- alpha --\n\ntargets:\n  build\n  test\n\n  changelog (mock/git-cliff/repo@1):\n    changelog.build -- generate the changelog\n    changelog.release\n"
+	want := "\n -- libs/alpha --\n\ntargets:\n  build\n  test\n\n  changelog (mock/git-cliff/repo@1):\n    changelog.build -- generate the changelog\n    changelog.release\n"
 	if out != want {
 		t.Errorf("list output:\n%q\nwant:\n%q", out, want)
 	}
@@ -195,7 +195,7 @@ func TestNsIncludeNamespaceCollision(t *testing.T) {
 		})
 	t.Chdir(repo)
 
-	_, err := run(t, "libs", "alpha", "list")
+	_, err := run(t, "show", "libs/alpha")
 	if err == nil || !strings.Contains(err.Error(), `include namespace "changelog" collides with target "changelog.build"`) {
 		t.Fatalf("want collision error, got: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestNsIncludeUndeclaredParam(t *testing.T) {
 		})
 	t.Chdir(repo)
 
-	_, err := run(t, "libs", "alpha", "changelog.build")
+	_, err := run(t, "run", "libs", "alpha", "changelog.build")
 	if err == nil || !strings.Contains(err.Error(), `include "changelog" (type mock/git-cliff/repo@1) sets param "nope", which the type does not declare`) {
 		t.Fatalf("want undeclared-param error, got: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestNsIncludeTrustGate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = run(t, "libs", "alpha", "changelog.build")
+	_, err = run(t, "run", "libs", "alpha", "changelog.build")
 	if err == nil || !strings.Contains(err.Error(), "refusing to run") || !strings.Contains(err.Error(), "mock/git-cliff/repo@1") {
 		t.Fatalf("want trust refusal naming the include ref, got: %v", err)
 	}
@@ -254,13 +254,13 @@ func TestNsIncludeTypeHelp(t *testing.T) {
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "libs", "alpha", "help")
+	out, err := run(t, "show", "libs/alpha", "help")
 	if err != nil {
 		t.Fatalf("help: %v\noutput:\n%s", err, out)
 	}
 	for _, want := range []string{
-		"# alpha (type mock/std/lib@1)",
-		"# alpha (include changelog: mock/git-cliff/repo@1)",
+		"# libs/alpha (type mock/std/lib@1)",
+		"# libs/alpha (include changelog: mock/git-cliff/repo@1)",
 		"| `version` | 1.2.3 |",
 		"Cliff prose.",
 	} {
@@ -278,12 +278,12 @@ func TestNsIncludeTargetHelp(t *testing.T) {
 	t.Chdir(repo)
 	plainDisplay(t)
 
-	out, err := run(t, "libs", "alpha", "changelog.build", "help")
+	out, err := run(t, "show", "libs/alpha", "changelog.build")
 	if err != nil {
 		t.Fatalf("changelog.build help: %v\noutput:\n%s", err, out)
 	}
 	for _, want := range []string{
-		"# alpha:changelog.build (include changelog: mock/git-cliff/repo@1)",
+		"# libs/alpha:changelog.build (include changelog: mock/git-cliff/repo@1)",
 		"echo cliff-build-1.2.3",
 		"Cliff build prose.",
 	} {
@@ -308,7 +308,7 @@ func TestNsIncludeManifestDependsOn(t *testing.T) {
 				name: "beta",
 				typ:  "mock/std/lib@1",
 				deps: []manifest.Dependency{
-					{Project: "alpha", Targets: []string{"changelog.build"}, Before: []string{"build"}},
+					{Project: "libs/alpha", Targets: []string{"changelog.build"}, Before: []string{"build"}},
 				},
 			},
 		},
@@ -321,7 +321,7 @@ func TestNsIncludeManifestDependsOn(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	if _, err := run(t, "libs", "beta", "build"); err != nil {
+	if _, err := run(t, "run", "libs", "beta", "build"); err != nil {
 		t.Fatalf("beta build: %v", err)
 	}
 	idxCliff := slices.Index(f.runs, "echo cliff-build")
@@ -337,7 +337,7 @@ func TestNsIncludeContextView(t *testing.T) {
 	repo := includeFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "libs", "alpha", "changelog.build", "--context")
+	out, err := run(t, "context", "libs/alpha", "changelog.build")
 	if err != nil {
 		t.Fatalf("--context: %v\noutput:\n%s", err, out)
 	}

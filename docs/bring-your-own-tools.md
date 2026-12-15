@@ -61,6 +61,6 @@ in-process, so scaffolding needs nothing on `PATH` beyond smith itself.
 ## The trade-off
 
 BYOT means setup is your job. A fresh machine needs the tools your types
-use before `smith build` will pass. The payoff: Smith stays small, stays
+use before `smith run build` will pass. The payoff: Smith stays small, stays
 out of your toolchain's way, and never fights your OS package manager,
 version manager, or container runtime.

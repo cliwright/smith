@@ -13,8 +13,8 @@ func TestRunOutputFormatting(t *testing.T) {
 	twoLibsFixture(t, repo)
 	t.Chdir(repo)
 
-	out, _ := runWithFake(t, "libs", "alpha", "build")
-	for _, want := range []string{"==> alpha:test", "$ echo test", "✓ alpha:test (", "ran 2 — "} {
+	out, _ := runWithFake(t, "run", "libs", "alpha", "build")
+	for _, want := range []string{"==> libs/alpha:test", "$ echo test", "✓ libs/alpha:test (", "ran 2 — "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -31,11 +31,11 @@ func TestSilentFlagSuppressesEcho(t *testing.T) {
 	twoLibsFixture(t, repo)
 	t.Chdir(repo)
 
-	out, _ := runWithFake(t, "--silent", "libs", "alpha", "build")
+	out, _ := runWithFake(t, "--silent", "run", "libs", "alpha", "build")
 	if strings.Contains(out, "$ echo") {
 		t.Errorf("--silent echoed steps:\n%s", out)
 	}
-	for _, want := range []string{"==> alpha:test", "✓ alpha:test (", "ran 2 — "} {
+	for _, want := range []string{"==> libs/alpha:test", "✓ libs/alpha:test (", "ran 2 — "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("--silent output missing %q:\n%s", want, out)
 		}

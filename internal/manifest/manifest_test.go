@@ -116,8 +116,8 @@ func TestLoad(t *testing.T) {
 					!slices.Equal(dep.Before, []string{"build"}) {
 					t.Errorf("repo dep = %+v, want {repo:schemas [sync] [build]}", dep)
 				}
-				if got := dep.Name(); got != "schemas" {
-					t.Errorf("dep.Name() = %q, want %q", got, "schemas")
+				if got := dep.Name(); got != "repo/schemas" {
+					t.Errorf("dep.Name() = %q, want %q", got, "repo/schemas")
 				}
 			},
 		},

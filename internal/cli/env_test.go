@@ -118,7 +118,7 @@ func TestRootEnvFlagEndToEnd(t *testing.T) {
 
 	// repo.yml default selects dev: the overlay loads and SMITH_ENV exports.
 	t.Setenv("SMITH_ENV", "")
-	if _, err := run(t, "libs", "alpha", "build"); err != nil {
+	if _, err := run(t, "run", "libs", "alpha", "build"); err != nil {
 		t.Fatalf("default env run: %v", err)
 	}
 	if got, want := readMarkers(), "CHAIN=overlay SMITH_ENV=dev\n"; got != want {
@@ -127,12 +127,12 @@ func TestRootEnvFlagEndToEnd(t *testing.T) {
 
 	// $SMITH_ENV beats the default and its overlay loads.
 	t.Setenv("SMITH_ENV", "staging")
-	if _, err := run(t, "libs", "alpha", "build"); err != nil {
+	if _, err := run(t, "run", "libs", "alpha", "build"); err != nil {
 		t.Fatalf("os env run: %v", err)
 	}
 
 	// --env beats $SMITH_ENV.
-	if _, err := run(t, "--env", "dev", "libs", "alpha", "build"); err != nil {
+	if _, err := run(t, "--env", "dev", "run", "libs", "alpha", "build"); err != nil {
 		t.Fatalf("flag run: %v", err)
 	}
 
@@ -144,7 +144,7 @@ func TestRootEnvFlagEndToEnd(t *testing.T) {
 	}
 
 	// A selector with no overlay anywhere is a hard error before steps run.
-	if _, err := run(t, "--env", "test", "libs", "alpha", "build"); err == nil ||
+	if _, err := run(t, "--env", "test", "run", "libs", "alpha", "build"); err == nil ||
 		!strings.Contains(err.Error(), "dotenv/.test.env") {
 		t.Errorf("--env test error = %v, want it to name dotenv/.test.env", err)
 	}

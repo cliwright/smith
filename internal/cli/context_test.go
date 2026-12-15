@@ -52,9 +52,9 @@ func TestContextProjectView(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "libs", "alpha", "--context")
+	out, err := run(t, "context", "libs/alpha")
 	if err != nil {
-		t.Fatalf("libs alpha --context: %v\n%s", err, out)
+		t.Fatalf("context libs/alpha: %v\n%s", err, out)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 
@@ -63,6 +63,7 @@ func TestContextProjectView(t *testing.T) {
 		"REPO_BASE_ONLY=1", "# dotenv/.env",
 		"SMITH_ENV=dev", "# selector (repo.yml smith_env.default)",
 		"SMITH_PROJECT=alpha", "# computed",
+		"SMITH_NAMESPACE=libs", "# computed",
 		"SMITH_REPO_ROOT=" + repo, "# computed",
 		"SMITH_TARGET=<per target>", "# computed (set per run)",
 		"TYPE_ONLY=1", "# type mock/std/lib@1 environment",
@@ -103,44 +104,17 @@ func TestContextProjectWithTarget(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "libs", "alpha", "build", "--context")
+	out, err := run(t, "context", "libs/alpha", "build")
 	if err != nil {
-		t.Fatalf("libs alpha build --context: %v", err)
+		t.Fatalf("context libs/alpha build: %v", err)
 	}
 	if !strings.Contains(out, "SMITH_TARGET=build") {
 		t.Errorf("SMITH_TARGET not concrete:\n%s", out)
 	}
 
-	if _, err := run(t, "libs", "alpha", "nope", "--context"); err == nil ||
+	if _, err := run(t, "context", "libs/alpha", "nope"); err == nil ||
 		!strings.Contains(err.Error(), `has no target "nope"`) {
 		t.Errorf("unknown target error = %v, want has-no-target naming targets", err)
-	}
-}
-
-func TestContextRepoWideTargetView(t *testing.T) {
-	repo := contextFixture(t)
-	t.Chdir(repo)
-
-	out, err := run(t, "build", "--context")
-	if err != nil {
-		t.Fatalf("build --context: %v", err)
-	}
-	if !strings.Contains(out, "# alpha (mock/std/lib@1)") || !strings.Contains(out, "# beta (mock/std/lib@1)") {
-		t.Errorf("missing per-project headers:\n%s", out)
-	}
-	betaSection := strings.Split(out, "# beta")[1]
-	// beta opted out of PROJECT dotenv, but the repo layer applies to every
-	// project; the type environment still wins REGISTRY.
-	if !strings.Contains(betaSection, "REPO_BASE_ONLY=1") {
-		t.Errorf("beta should see repo-level dotenv keys:\n%s", betaSection)
-	}
-	if !strings.Contains(betaSection, "REGISTRY=type-registry") {
-		t.Errorf("beta REGISTRY should be the type value:\n%s", betaSection)
-	}
-
-	if _, err := run(t, "nope", "--context"); err == nil ||
-		!strings.Contains(err.Error(), `has a "nope" target`) {
-		t.Errorf("unknown target error = %v", err)
 	}
 }
 
@@ -149,9 +123,9 @@ func TestContextBareRepoView(t *testing.T) {
 	t.Chdir(repo)
 
 	// Default env: base + overlay listed literally (REGISTRY appears twice).
-	out, err := run(t, "--context")
+	out, err := run(t, "context")
 	if err != nil {
-		t.Fatalf("bare --context: %v", err)
+		t.Fatalf("bare context: %v", err)
 	}
 	if strings.Count(out, "REGISTRY=") != 2 {
 		t.Errorf("bare view should list base and overlay literally:\n%s", out)
@@ -161,13 +135,13 @@ func TestContextBareRepoView(t *testing.T) {
 	}
 
 	// Explicit env with a matching overlay: fine.
-	if _, err := run(t, "--env", "dev", "--context"); err != nil {
-		t.Fatalf("bare --env dev --context: %v", err)
+	if _, err := run(t, "--env", "dev", "context"); err != nil {
+		t.Fatalf("bare --env dev context: %v", err)
 	}
 	// Explicit env with NO overlay anywhere: the bare view still succeeds
 	// (unlike project views) — a project file may satisfy a real run.
-	if out, err := run(t, "--env", "test", "--context"); err != nil {
-		t.Fatalf("bare --env test --context should not fail: %v", err)
+	if out, err := run(t, "--env", "test", "context"); err != nil {
+		t.Fatalf("bare --env test context should not fail: %v", err)
 	} else if strings.Contains(out, "dotenv/.test.env") {
 		t.Errorf("bare view should not list a missing overlay:\n%s", out)
 	}
@@ -179,144 +153,49 @@ func TestContextErrorParityWithRuns(t *testing.T) {
 
 	// --env test has no overlay at either level: a project view fails with
 	// the same error a run gives, before anything executes.
-	if _, err := run(t, "--env", "test", "libs", "alpha", "--context"); err == nil ||
+	if _, err := run(t, "--env", "test", "context", "libs/alpha"); err == nil ||
 		!strings.Contains(err.Error(), "dotenv/.test.env") {
 		t.Errorf("project view error = %v, want the no-overlay error a run gives", err)
 	}
 	// With the default env, the repo-level overlay satisfies the policy even
 	// for a project that opted out of project-level dotenv.
-	if _, err := run(t, "libs", "beta", "--context"); err != nil {
-		t.Errorf("beta --context: %v", err)
+	if _, err := run(t, "context", "libs/beta"); err != nil {
+		t.Errorf("beta context: %v", err)
 	}
 	// Invalid selector is rejected the same way.
-	if _, err := run(t, "--env", "BAD", "libs", "alpha", "--context"); err == nil {
+	if _, err := run(t, "--env", "BAD", "context", "libs/alpha"); err == nil {
 		t.Error("invalid --env: no error")
 	}
 }
 
-func TestContextNamespaceNeedsProjectOrTarget(t *testing.T) {
-	repo := contextFixture(t)
-	t.Chdir(repo)
-	if _, err := run(t, "libs", "--context"); err == nil ||
-		!strings.Contains(err.Error(), "needs a project or a target") {
-		t.Errorf("libs --context error = %v", err)
-	}
-}
-
-// Crispy addressing for --context: dispatchContext shares resolvePositional
-// with the run path, so a uniquely named project is addressable without its
-// namespace and the views are byte-identical to the namespace forms.
-
-// TestContextCrispyProjectView: `smith alpha --context` is the project
-// environment view — the run path's bare-project tier rendered as a view
-// instead of a target listing.
-func TestContextCrispyProjectView(t *testing.T) {
+func TestContextUnknownRef(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	nsOut, err := run(t, "libs", "alpha", "--context")
-	if err != nil {
-		t.Fatalf("libs alpha --context: %v", err)
-	}
-	out, err := run(t, "alpha", "--context")
-	if err != nil {
-		t.Fatalf("alpha --context: %v", err)
-	}
-	if out != nsOut {
-		t.Errorf("crispy project view differs from ns form:\ncrispy:\n%s\nns:\n%s", out, nsOut)
-	}
-	if !strings.Contains(out, "SMITH_PROJECT=alpha") ||
-		!strings.Contains(out, "SMITH_TARGET=<per target>") {
-		t.Errorf("project view missing computed markers:\n%s", out)
+	if _, err := run(t, "context", "libs/nosuch"); err == nil ||
+		!strings.Contains(err.Error(), `unknown project "libs/nosuch"`) {
+		t.Errorf("error = %v, want the unknown-project error", err)
 	}
 }
 
-// TestContextCrispyProjectWithTarget: `smith alpha build --context` is the
-// per-(project, target) view; excess args after the target and unknown
-// targets behave exactly like the namespace form.
-func TestContextCrispyProjectWithTarget(t *testing.T) {
-	repo := contextFixture(t)
-	t.Chdir(repo)
-
-	nsOut, err := run(t, "libs", "alpha", "build", "--context")
-	if err != nil {
-		t.Fatalf("libs alpha build --context: %v", err)
-	}
-	out, err := run(t, "alpha", "build", "--context")
-	if err != nil {
-		t.Fatalf("alpha build --context: %v", err)
-	}
-	if out != nsOut {
-		t.Errorf("crispy target view differs from ns form:\ncrispy:\n%s\nns:\n%s", out, nsOut)
-	}
-	if !strings.Contains(out, "SMITH_TARGET=build") {
-		t.Errorf("SMITH_TARGET not concrete:\n%s", out)
-	}
-
-	// Error parity with the namespace form, including excess args.
-	if _, err := run(t, "alpha", "nope", "--context"); err == nil ||
-		!strings.Contains(err.Error(), `has no target "nope"`) {
-		t.Errorf("unknown target error = %v, want has-no-target naming targets", err)
-	}
-	_, nsErr := run(t, "libs", "alpha", "build", "extra", "--context")
-	_, crispyErr := run(t, "alpha", "build", "extra", "--context")
-	if (nsErr == nil) != (crispyErr == nil) ||
-		(nsErr != nil && nsErr.Error() != crispyErr.Error()) {
-		t.Errorf("excess-args error = %v, want the ns form's error %v", crispyErr, nsErr)
-	}
-}
-
-// TestContextCrispyProjectWinsOverNamespace: 2+ args resolve PROJECT WINS
-// for the context view too; the 1-arg namespace meaning is untouched.
-func TestContextCrispyProjectWinsOverNamespace(t *testing.T) {
+// TestContextSameNameTwoNamespaces: refs disambiguate same-named projects.
+func TestContextSameNameTwoNamespaces(t *testing.T) {
 	repo := t.TempDir()
 	writeDispatchRepo(t, repo, map[string]manifestSpec{
-		"libs/alpha": {name: "alpha", typ: "mock/std/lib@1"},
-		"libs/libs":  {name: "libs", typ: "mock/std/lib@1"},
+		"libs/dup":     {name: "dup", typ: "mock/std/lib@1"},
+		"services/dup": {name: "dup", typ: "mock/std/lib@1"},
 	}, map[string]typeSpec{
 		"mock/std/lib@1": {
 			targets: map[string][]string{"build": {"echo build"}},
-			env:     map[string]string{"REGISTRY": "type-registry"},
 		},
 	})
 	t.Chdir(repo)
 
-	// `smith libs alpha --context`: project "libs" wins over the namespace
-	// reading, so "alpha" is read as its target.
-	_, err := run(t, "libs", "alpha", "--context")
-	if err == nil || !strings.Contains(err.Error(), `project "libs" (type mock/std/lib@1) has no target "alpha"`) {
-		t.Fatalf("error = %v, want PROJECT WINS reading alpha as project libs's target", err)
-	}
-
-	// The project is still reachable explicitly, ns-free.
-	out, err := run(t, "libs", "build", "--context")
+	out, err := run(t, "context", "services/dup")
 	if err != nil {
-		t.Fatalf("libs build --context: %v", err)
+		t.Fatalf("context services/dup: %v", err)
 	}
-	if !strings.Contains(out, "SMITH_PROJECT=libs") || !strings.Contains(out, "SMITH_TARGET=build") {
-		t.Errorf("project view for project libs missing markers:\n%s", out)
-	}
-
-	// 1 arg: the namespace tier still wins over the project.
-	if _, err := run(t, "libs", "--context"); err == nil ||
-		!strings.Contains(err.Error(), "needs a project or a target") {
-		t.Errorf("libs --context error = %v, want the namespace-tier error", err)
-	}
-}
-
-// TestContextCrispyUnknownName: unknown names keep the established error
-// style — a bare undeclared name reads as a repo-wide target, and excess
-// args after an unknown arg0 are "unexpected arguments".
-func TestContextCrispyUnknownName(t *testing.T) {
-	repo := contextFixture(t)
-	t.Chdir(repo)
-
-	if _, err := run(t, "frobnicate", "--context"); err == nil ||
-		!strings.Contains(err.Error(), `no project in this repository has a "frobnicate" target`) {
-		t.Errorf("error = %v, want the repo-wide unknown-target error", err)
-	}
-	if _, err := run(t, "frobnicate", "extra", "--context"); err == nil ||
-		!strings.Contains(err.Error(), `--context: unexpected arguments "frobnicate extra"`) {
-		t.Errorf("error = %v, want unexpected-arguments", err)
+	if !strings.Contains(out, "SMITH_NAMESPACE=services") {
+		t.Errorf("services/dup view missing its namespace:\n%s", out)
 	}
 }

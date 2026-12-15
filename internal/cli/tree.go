@@ -122,7 +122,7 @@ func renderTree(w io.Writer, repoName string, cfg *config.RepoConfig, projects [
 				return err
 			}
 			child := getChild(repoNode, alias)
-			child.project = &discovery.Project{Dir: ".", Manifest: m}
+			child.project = &discovery.Project{Dir: ".", Namespace: "repo", Manifest: m}
 		}
 	}
 
@@ -182,12 +182,13 @@ func annotation(m *manifest.Manifest) string {
 	return "(" + inner + ")"
 }
 
-// depNames returns the distinct dependency project names of a manifest,
-// sorted for deterministic output.
+// depNames returns the distinct dependency refs of a manifest (namespaced
+// project refs, repo/<alias> for attachments), sorted for deterministic
+// output.
 func depNames(m *manifest.Manifest) []string {
 	seen := map[string]bool{}
 	for _, d := range m.DependsOn {
-		seen[d.Project] = true
+		seen[d.Name()] = true
 	}
 	names := make([]string, 0, len(seen))
 	for name := range seen {
@@ -214,7 +215,7 @@ func renderDeps(w io.Writer, projects []discovery.Project) {
 	for _, p := range projects {
 		for _, d := range p.Manifest.DependsOn {
 			edges = append(edges, depEdge{
-				project: p.Manifest.Name,
+				project: p.Ref(),
 				dep:     d.Project,
 				targets: strings.Join(d.Targets, ", "),
 				before:  strings.Join(d.Before, ", "),

@@ -74,10 +74,21 @@ func resolvedOf(typesRoot string, ts ...*projecttype.ProjectType) *Resolved {
 	return rt
 }
 
+// nsOf derives a fixture project's namespace from its dir, matching
+// discovery (first path segment); the repo-root dir "." is the reserved
+// attachment namespace "repo".
+func nsOf(dir string) string {
+	if dir == "." {
+		return "repo"
+	}
+	return strings.Split(dir, "/")[0]
+}
+
 func mkProject(dir, name, typ string, deps ...manifest.Dependency) discovery.Project {
 	return discovery.Project{
-		Dir:      dir,
-		Manifest: &manifest.Manifest{Name: name, Types: mustRefs(typ), DependsOn: deps},
+		Dir:       dir,
+		Namespace: nsOf(dir),
+		Manifest:  &manifest.Manifest{Name: name, Types: mustRefs(typ), DependsOn: deps},
 	}
 }
 
@@ -87,14 +98,16 @@ func mkProjectTypes(dir, name string, refs []string, deps ...manifest.Dependency
 		types[i] = mustRefs(s)[0]
 	}
 	return discovery.Project{
-		Dir:      dir,
-		Manifest: &manifest.Manifest{Name: name, Types: types, DependsOn: deps},
+		Dir:       dir,
+		Namespace: nsOf(dir),
+		Manifest:  &manifest.Manifest{Name: name, Types: types, DependsOn: deps},
 	}
 }
 
 func mkProjectFull(dir, name, typ string, params, env map[string]string, deps ...manifest.Dependency) discovery.Project {
 	return discovery.Project{
-		Dir: dir,
+		Dir:       dir,
+		Namespace: nsOf(dir),
 		Manifest: &manifest.Manifest{
 			Name: name, Types: mustRefs(typ), DependsOn: deps,
 			Params: params, Environment: env,
@@ -136,7 +149,7 @@ func stepsOf(runs []recordedRun) []string {
 func TestBuildClosureAndOrder(t *testing.T) {
 	projects := []discovery.Project{
 		mkProject("libs/alpha", "alpha", "mock/std/lib@1",
-			manifest.Dependency{Project: "beta", Targets: []string{"build"}, Before: []string{"build"}}),
+			manifest.Dependency{Project: "libs/beta", Targets: []string{"build"}, Before: []string{"build"}}),
 		mkProject("libs/beta", "beta", "mock/std/lib@1"),
 	}
 	types := map[string]*projecttype.ProjectType{
@@ -155,7 +168,7 @@ func TestBuildClosureAndOrder(t *testing.T) {
 
 	// Roots select only alpha:build; the closure pulls in alpha:test (type
 	// dep) and beta:build (cross-project dep) as prerequisites.
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -182,7 +195,7 @@ func TestBuildDeduplicatesAcrossRoots(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}, {"beta", "build"}, {"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}, {"libs/beta", "build"}, {"libs/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -198,7 +211,7 @@ func TestBuildDeduplicatesAcrossRoots(t *testing.T) {
 func TestBuildCrossNamespaceClosure(t *testing.T) {
 	projects := []discovery.Project{
 		mkProject("services/web", "web", "mock/std/lib@1",
-			manifest.Dependency{Project: "shared", Targets: []string{"build"}, Before: []string{"build"}}),
+			manifest.Dependency{Project: "libs/shared", Targets: []string{"build"}, Before: []string{"build"}}),
 		mkProject("libs/shared", "shared", "mock/std/lib@1"),
 	}
 	types := map[string]*projecttype.ProjectType{
@@ -209,7 +222,7 @@ func TestBuildCrossNamespaceClosure(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"web", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"services/web", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -217,7 +230,7 @@ func TestBuildCrossNamespaceClosure(t *testing.T) {
 	for _, n := range plan.Order() {
 		names = append(names, n.String())
 	}
-	if !slices.Equal(names, []string{"shared:build", "web:build"}) {
+	if !slices.Equal(names, []string{"libs/shared:build", "services/web:build"}) {
 		t.Errorf("closure = %v, want cross-namespace prerequisite included", names)
 	}
 }
@@ -240,7 +253,7 @@ func TestBuildRepoAttachmentDependency(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -248,7 +261,7 @@ func TestBuildRepoAttachmentDependency(t *testing.T) {
 	for _, n := range plan.Order() {
 		names = append(names, n.String())
 	}
-	if !slices.Equal(names, []string{"schemas:sync", "alpha:build"}) {
+	if !slices.Equal(names, []string{"repo/schemas:sync", "libs/alpha:build"}) {
 		t.Errorf("closure = %v, want repo attachment prerequisite first", names)
 	}
 }
@@ -265,10 +278,10 @@ func TestBuildCycleError(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	_, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	_, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err == nil || !strings.Contains(err.Error(), "dependency cycle") ||
-		!strings.Contains(err.Error(), "alpha:build") || !strings.Contains(err.Error(), "alpha:test") {
-		t.Fatalf("Build error = %v, want cycle naming alpha:build/alpha:test", err)
+		!strings.Contains(err.Error(), "libs/alpha:build") || !strings.Contains(err.Error(), "libs/alpha:test") {
+		t.Fatalf("Build error = %v, want cycle naming libs/alpha:build/libs/alpha:test", err)
 	}
 }
 
@@ -284,7 +297,7 @@ func TestBuildDanglingTypeTarget(t *testing.T) {
 		return resolvedOfE("/repo/.smith/types", types[p.Manifest.Name])
 	}
 
-	_, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	_, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "depends_on must stay within one type") {
 		t.Fatalf("Build error = %v, want dangling type depends_on named", err)
 	}
@@ -293,7 +306,7 @@ func TestBuildDanglingTypeTarget(t *testing.T) {
 func TestBuildDanglingManifestTarget(t *testing.T) {
 	projects := []discovery.Project{
 		mkProject("libs/alpha", "alpha", "mock/std/lib@1",
-			manifest.Dependency{Project: "beta", Targets: []string{"nope"}, Before: []string{"build"}}),
+			manifest.Dependency{Project: "libs/beta", Targets: []string{"nope"}, Before: []string{"build"}}),
 		mkProject("libs/beta", "beta", "mock/std/lib@1"),
 	}
 	types := map[string]*projecttype.ProjectType{
@@ -304,8 +317,8 @@ func TestBuildDanglingManifestTarget(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	_, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
-	if err == nil || !strings.Contains(err.Error(), `manifest of project "alpha" depends on "beta" with target "nope"`) {
+	_, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
+	if err == nil || !strings.Contains(err.Error(), `manifest of project "libs/alpha" depends on "libs/beta" with target "nope"`) {
 		t.Fatalf("Build error = %v, want manifest dangling-target error", err)
 	}
 }
@@ -313,7 +326,7 @@ func TestBuildDanglingManifestTarget(t *testing.T) {
 func TestExecuteFailFast(t *testing.T) {
 	projects := []discovery.Project{
 		mkProject("libs/alpha", "alpha", "mock/std/lib@1",
-			manifest.Dependency{Project: "beta", Targets: []string{"build"}, Before: []string{"build"}}),
+			manifest.Dependency{Project: "libs/beta", Targets: []string{"build"}, Before: []string{"build"}}),
 		mkProject("libs/beta", "beta", "mock/std/lib@1"),
 	}
 	types := map[string]*projecttype.ProjectType{
@@ -324,13 +337,13 @@ func TestExecuteFailFast(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}, {"beta", "test"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}, {"libs/beta", "test"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
 	f := &fakeRunner{failOn: "exit 3"}
 	_, err = plan.Execute(context.Background(), f, "/repo", &strings.Builder{})
-	if err == nil || !strings.Contains(err.Error(), "beta:build") || !strings.Contains(err.Error(), "status 3") {
+	if err == nil || !strings.Contains(err.Error(), "libs/beta:build") || !strings.Contains(err.Error(), "status 3") {
 		t.Fatalf("Execute error = %v, want project:target and status", err)
 	}
 	for _, r := range f.runs {
@@ -353,7 +366,7 @@ func TestExecuteWorkingDir(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"repojob", "build"}, {"projjob", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/repojob", "build"}, {"libs/projjob", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -386,7 +399,7 @@ func TestExecuteWorkingDirManifestOverridesType(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"up", "build"}, {"down", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/up", "build"}, {"libs/down", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -422,8 +435,8 @@ func TestBuildRejectsUndeclaredManifestParam(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	_, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
-	if err == nil || !strings.Contains(err.Error(), `project "alpha" (type mock/std/lib@1) sets param "speed", which the type does not declare`) {
+	_, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
+	if err == nil || !strings.Contains(err.Error(), `project "libs/alpha" (type mock/std/lib@1) sets param "speed", which the type does not declare`) {
 		t.Fatalf("Build error = %v, want undeclared-param error naming project, key, and type", err)
 	}
 }
@@ -447,7 +460,7 @@ func TestExecuteRendersStepsWithOverrides(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}, {"beta", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}, {"libs/beta", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -504,7 +517,7 @@ func TestExecuteEnvPrecedence(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -541,7 +554,7 @@ func TestExecuteRealShellEnv(t *testing.T) {
 	markers := filepath.Join(dir, "markers")
 
 	projects := []discovery.Project{
-		mkProjectFull("proj", "alpha", "mock/std/lib@1",
+		mkProjectFull("proj/alpha", "alpha", "mock/std/lib@1",
 			map[string]string{"suffix": "ok"},
 			map[string]string{"EXTRA": "manifest-layer"}),
 	}
@@ -560,11 +573,11 @@ func TestExecuteRealShellEnv(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"proj/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "proj"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "proj", "alpha"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := plan.Execute(context.Background(), runner.Default, dir, &strings.Builder{}); err != nil {
@@ -599,7 +612,7 @@ func TestExecuteParamValueUsesComputedVars(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}, {"alpha", "info"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}, {"libs/alpha", "info"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -632,7 +645,7 @@ func TestExecuteEnvUsesParamsAndComputedVars(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -666,8 +679,8 @@ func TestBuildPhaseARejectsParamReferencingParam(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	_, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
-	if err == nil || !strings.Contains(err.Error(), `project "alpha" (type mock/std/lib@1) param "config_path"`) ||
+	_, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
+	if err == nil || !strings.Contains(err.Error(), `project "libs/alpha" (type mock/std/lib@1) param "config_path"`) ||
 		!strings.Contains(err.Error(), "param values may reference computed vars (SMITH_*) only, not other params") {
 		t.Fatalf("Build error = %v, want the param-references-param hard error", err)
 	}
@@ -690,7 +703,7 @@ func TestBuildPhaseARejectsUnknownVar(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	_, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	_, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err == nil || !strings.Contains(err.Error(), `param "config_path"`) ||
 		!strings.Contains(err.Error(), `unknown var "SMITH_FOO"`) {
 		t.Fatalf("Build error = %v, want the unknown-computed-var hard error", err)
@@ -702,7 +715,8 @@ func TestBuildPhaseARejectsUnknownVar(t *testing.T) {
 // closure, two-phase params, and computed vars all apply.
 func TestAttachmentClosureAndComputedVars(t *testing.T) {
 	attachment := discovery.Project{
-		Dir: ".",
+		Dir:       ".",
+		Namespace: "repo",
 		Manifest: &manifest.Manifest{
 			Name:   "python",
 			Types:  mustRefs("repo/uv/workspace@1"),
@@ -722,7 +736,7 @@ func TestAttachmentClosureAndComputedVars(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build([]discovery.Project{attachment}, typeFor, []Node{{"python", "setup"}}, "/repo", "")
+	plan, err := Build([]discovery.Project{attachment}, typeFor, []Node{{"repo/python", "setup"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -749,7 +763,8 @@ func TestAttachmentRealShell(t *testing.T) {
 	markers := filepath.Join(dir, "markers")
 
 	attachment := discovery.Project{
-		Dir: ".",
+		Dir:       ".",
+		Namespace: "repo",
 		Manifest: &manifest.Manifest{
 			Name:        "python",
 			Types:       mustRefs("repo/uv/workspace@1"),
@@ -772,7 +787,7 @@ func TestAttachmentRealShell(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types[p.Manifest.Name]), nil
 	}
 
-	plan, err := Build([]discovery.Project{attachment}, typeFor, []Node{{"python", "setup"}}, dir, "")
+	plan, err := Build([]discovery.Project{attachment}, typeFor, []Node{{"repo/python", "setup"}}, dir, "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -815,7 +830,7 @@ func TestExecuteMultiTypeOwnerDirs(t *testing.T) {
 		return resolvedOf(typesRoot, buildType, docsType), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}, {"alpha", "docs"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}, {"libs/alpha", "docs"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -870,11 +885,11 @@ func TestResolveParamsOwnerDirPhaseA(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", libType, docsType), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	params := plan.params["alpha"]
+	params := plan.params["libs/alpha"]
 	if got, want := params["config_path"], "/repo/.smith/types/mock/std/lib@v1/pyproject.toml"; got != want {
 		t.Errorf("config_path = %q, want the lib type's dir (%q)", got, want)
 	}
@@ -896,7 +911,7 @@ func TestBuildMultiTypeTargetCollision(t *testing.T) {
 		return resolvedOfE("/repo/.smith/types", a, b)
 	}
 
-	_, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	_, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err == nil || !strings.Contains(err.Error(), `both declare target "build"`) {
 		t.Fatalf("Build error = %v, want the target-collision composition error", err)
 	}
@@ -927,7 +942,7 @@ func TestExecuteMultiTypeDependsOnWithinOwningType(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", libType, docsType), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}, {"alpha", "docs"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}, {"libs/alpha", "docs"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -947,7 +962,7 @@ func TestExecuteMultiTypeDependsOnWithinOwningType(t *testing.T) {
 func TestPlanTypeRefs(t *testing.T) {
 	projects := []discovery.Project{
 		mkProjectTypes("libs/alpha", "alpha", []string{"mock/std/lib@1", "mock/std/docs@1"},
-			manifest.Dependency{Project: "beta", Targets: []string{"build"}, Before: []string{"build"}}),
+			manifest.Dependency{Project: "libs/beta", Targets: []string{"build"}, Before: []string{"build"}}),
 		mkProject("libs/beta", "beta", "mock/std/lib@1"),
 	}
 	types := map[string]*projecttype.ProjectType{
@@ -969,7 +984,7 @@ func TestPlanTypeRefs(t *testing.T) {
 		return resolvedOf("/repo/.smith/types", types["alpha"]), nil
 	}
 
-	plan, err := Build(projects, typeFor, []Node{{"alpha", "build"}}, "/repo", "")
+	plan, err := Build(projects, typeFor, []Node{{"libs/alpha", "build"}}, "/repo", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

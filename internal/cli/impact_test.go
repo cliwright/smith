@@ -13,58 +13,59 @@ import (
 	"github.com/cliwright/smith/internal/typeref"
 )
 
-// impactProjects is the fruit line, upstream first: oranges <- {apples,
-// grapes} <- bananas, plus an unrelated project outside the closure.
+// impactProjects is the fruit line, upstream first: libs/oranges <- {apples,
+// grapes} <- services/bananas, plus an unrelated project outside the
+// closure.
 func impactProjects() []discovery.Project {
 	return []discovery.Project{
 		project("libs/oranges", "oranges", "python/astral/lib@1"),
-		projectWithDeps("libs/apples", "apples", "python/astral/lib@1", "oranges"),
-		projectWithDeps("libs/grapes", "grapes", "python/astral/lib@1", "oranges"),
-		projectWithDeps("services/bananas", "bananas", "python/astral/service@2", "apples", "grapes"),
+		projectWithDeps("libs/apples", "apples", "python/astral/lib@1", "libs/oranges"),
+		projectWithDeps("libs/grapes", "grapes", "python/astral/lib@1", "libs/oranges"),
+		projectWithDeps("services/bananas", "bananas", "python/astral/service@2", "libs/apples", "libs/grapes"),
 		project("tools/standalone", "standalone", "go/std/tool@1"),
 	}
 }
 
-func closureNames(t *testing.T, projects []discovery.Project, seedName string) []string {
+func closureRefs(t *testing.T, projects []discovery.Project, seedRef string) []string {
 	t.Helper()
 	var seed discovery.Project
 	for _, p := range projects {
-		if p.Manifest.Name == seedName {
+		if p.Ref() == seedRef {
 			seed = p
 			break
 		}
 	}
 	if seed.Manifest == nil {
-		t.Fatalf("no seed named %q in fixture", seedName)
+		t.Fatalf("no seed %q in fixture", seedRef)
 	}
 	closure, err := impactClosure(projects, seed)
 	if err != nil {
-		t.Fatalf("impactClosure(%s): %v", seedName, err)
+		t.Fatalf("impactClosure(%s): %v", seedRef, err)
 	}
-	return projectNames(closure)
+	return projectRefs(closure)
 }
 
 func TestImpactClosure(t *testing.T) {
 	t.Run("transitive closure dependency-first with diamond", func(t *testing.T) {
-		got := closureNames(t, impactProjects(), "oranges")
-		want := []string{"oranges", "apples", "grapes", "bananas"}
+		got := closureRefs(t, impactProjects(), "libs/oranges")
+		want := []string{"libs/oranges", "libs/apples", "libs/grapes", "services/bananas"}
 		if !slices.Equal(got, want) {
 			t.Errorf("closure = %v, want %v (seed first, then dependents)", got, want)
 		}
 	})
 
 	t.Run("mid-chain seed pulls only its own downstream", func(t *testing.T) {
-		got := closureNames(t, impactProjects(), "apples")
-		want := []string{"apples", "bananas"}
+		got := closureRefs(t, impactProjects(), "libs/apples")
+		want := []string{"libs/apples", "services/bananas"}
 		if !slices.Equal(got, want) {
 			t.Errorf("closure = %v, want %v (grapes is not downstream of apples)", got, want)
 		}
 	})
 
 	t.Run("seed without dependents is alone", func(t *testing.T) {
-		got := closureNames(t, impactProjects(), "standalone")
-		if !slices.Equal(got, []string{"standalone"}) {
-			t.Errorf("closure = %v, want [standalone]", got)
+		got := closureRefs(t, impactProjects(), "tools/standalone")
+		if !slices.Equal(got, []string{"tools/standalone"}) {
+			t.Errorf("closure = %v, want [tools/standalone]", got)
 		}
 	})
 
@@ -74,8 +75,8 @@ func TestImpactClosure(t *testing.T) {
 		for i, j := 0, len(projects)-1; i < j; i, j = i+1, j-1 {
 			projects[i], projects[j] = projects[j], projects[i]
 		}
-		got := closureNames(t, projects, "oranges")
-		want := []string{"oranges", "apples", "grapes", "bananas"}
+		got := closureRefs(t, projects, "libs/oranges")
+		want := []string{"libs/oranges", "libs/apples", "libs/grapes", "services/bananas"}
 		if !slices.Equal(got, want) {
 			t.Errorf("closure = %v, want %v regardless of input order", got, want)
 		}
@@ -102,13 +103,13 @@ func impactRepo(t *testing.T, overrides map[string]typeSpec) string {
 	writeDispatchRepo(t, repo, map[string]manifestSpec{
 		"libs/oranges": {name: "oranges", typ: "mock/fruit/oranges@1"},
 		"libs/apples": {name: "apples", typ: "mock/fruit/apples@1",
-			deps: []manifest.Dependency{{Project: "oranges", Targets: []string{"build"}, Before: []string{"build"}}}},
+			deps: []manifest.Dependency{{Project: "libs/oranges", Targets: []string{"build"}, Before: []string{"build"}}}},
 		"libs/grapes": {name: "grapes", typ: "mock/fruit/grapes@1",
-			deps: []manifest.Dependency{{Project: "oranges", Targets: []string{"build"}, Before: []string{"build"}}}},
+			deps: []manifest.Dependency{{Project: "libs/oranges", Targets: []string{"build"}, Before: []string{"build"}}}},
 		"services/bananas": {name: "bananas", typ: "mock/fruit/bananas@1",
 			deps: []manifest.Dependency{
-				{Project: "apples", Targets: []string{"build"}, Before: []string{"build"}},
-				{Project: "grapes", Targets: []string{"build"}, Before: []string{"build"}},
+				{Project: "libs/apples", Targets: []string{"build"}, Before: []string{"build"}},
+				{Project: "libs/grapes", Targets: []string{"build"}, Before: []string{"build"}},
 			}},
 	}, overrides)
 	return repo
@@ -118,15 +119,13 @@ func TestImpactPrintForm(t *testing.T) {
 	repo := impactRepo(t, fruitOverrides())
 	t.Chdir(repo)
 
-	want := "oranges\napples\ngrapes\nbananas\n"
-	for _, args := range [][]string{{"libs", "oranges", "impact"}, {"oranges", "impact"}} {
-		out, err := run(t, args...)
-		if err != nil {
-			t.Fatalf("%v: %v", args, err)
-		}
-		if out != want {
-			t.Errorf("%v output = %q, want %q", args, out, want)
-		}
+	out, err := run(t, "impact", "libs/oranges")
+	if err != nil {
+		t.Fatalf("impact: %v", err)
+	}
+	want := "libs/oranges\nlibs/apples\nlibs/grapes\nservices/bananas\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
 }
 
@@ -149,7 +148,7 @@ func TestImpactPrintWithoutTypes(t *testing.T) {
 		"libs/apples":      {"apples", "python/astral/lib@1"},
 		"services/bananas": {"bananas", "python/astral/lib@1"},
 	}
-	deps := map[string][]string{"apples": {"oranges"}, "bananas": {"apples"}}
+	deps := map[string][]string{"apples": {"libs/oranges"}, "bananas": {"libs/apples"}}
 	for dir, nt := range manifests {
 		full := filepath.Join(repo, filepath.FromSlash(dir))
 		if err := os.MkdirAll(full, 0o755); err != nil {
@@ -168,11 +167,11 @@ func TestImpactPrintWithoutTypes(t *testing.T) {
 	}
 	t.Chdir(repo)
 
-	out, err := run(t, "oranges", "impact")
+	out, err := run(t, "impact", "libs/oranges")
 	if err != nil {
 		t.Fatalf("impact with no types installed: %v", err)
 	}
-	if want := "oranges\napples\nbananas\n"; out != want {
+	if want := "libs/oranges\nlibs/apples\nservices/bananas\n"; out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 }
@@ -183,7 +182,7 @@ func TestImpactRunOrder(t *testing.T) {
 
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	out, err := run(t, "oranges", "impact", "build")
+	out, err := run(t, "impact", "libs/oranges", "build")
 	if err != nil {
 		t.Fatalf("impact build: %v\noutput:\n%s", err, out)
 	}
@@ -202,11 +201,11 @@ func TestImpactRunSkipSummary(t *testing.T) {
 
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	out, err := run(t, "libs", "oranges", "impact", "build")
+	out, err := run(t, "impact", "libs/oranges", "build")
 	if err != nil {
 		t.Fatalf("impact build: %v\noutput:\n%s", err, out)
 	}
-	if !strings.Contains(out, `ran 3, skipped 1 (type has no 'build' target) downstream of "oranges"`) {
+	if !strings.Contains(out, `ran 3, skipped 1 (type has no 'build' target) downstream of "libs/oranges"`) {
 		t.Errorf("output missing the scoped skip summary:\n%s", out)
 	}
 	if got := len(fake.runs); got != 3 {
@@ -218,8 +217,8 @@ func TestImpactRunNoDeclarers(t *testing.T) {
 	repo := impactRepo(t, fruitOverrides())
 	t.Chdir(repo)
 
-	_, err := run(t, "libs", "oranges", "impact", "deploy")
-	if err == nil || !strings.Contains(err.Error(), `no project downstream of "oranges" declares target "deploy"`) {
+	_, err := run(t, "impact", "libs/oranges", "deploy")
+	if err == nil || !strings.Contains(err.Error(), `no project downstream of "libs/oranges" declares target "deploy"`) {
 		t.Fatalf("error = %v, want the no-declarers error", err)
 	}
 }
@@ -233,7 +232,7 @@ func TestImpactRunTrustGate(t *testing.T) {
 
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	_, err := run(t, "oranges", "impact", "build")
+	_, err := run(t, "impact", "libs/oranges", "build")
 	if err == nil || !strings.Contains(err.Error(), "refusing to run") ||
 		!strings.Contains(err.Error(), "mock/fruit/bananas@1") {
 		t.Fatalf("error = %v, want the trust gate naming bananas's type", err)
@@ -247,8 +246,8 @@ func TestImpactGrammarTooManyArguments(t *testing.T) {
 	repo := impactRepo(t, fruitOverrides())
 	t.Chdir(repo)
 
-	_, err := run(t, "libs", "oranges", "impact", "build", "extra")
-	if err == nil || !strings.Contains(err.Error(), "too many arguments: oranges impact build extra") {
+	_, err := run(t, "impact", "libs/oranges", "build", "extra")
+	if err == nil || !strings.Contains(err.Error(), "accepts between 1 and 2 arg(s)") {
 		t.Fatalf("error = %v, want the arity error", err)
 	}
 }
@@ -257,68 +256,52 @@ func TestImpactUnknownProject(t *testing.T) {
 	repo := impactRepo(t, fruitOverrides())
 	t.Chdir(repo)
 
-	_, err := run(t, "libs", "nope", "impact")
-	if err == nil || !strings.Contains(err.Error(), `unknown project "nope" in namespace "libs"`) {
-		t.Fatalf("print form error = %v, want unknownProjectError", err)
-	}
-	_, err = run(t, "libs", "nope", "impact", "build")
-	if err == nil || !strings.Contains(err.Error(), `unknown project "nope" in namespace "libs"`) {
-		t.Fatalf("run form error = %v, want unknownProjectError", err)
+	_, err := run(t, "impact", "libs/nope")
+	if err == nil || !strings.Contains(err.Error(), `unknown project "libs/nope"`) {
+		t.Fatalf("error = %v, want the unknown-project error", err)
 	}
 }
 
-// TestImpactReservedWord: `impact` in the target position is reserved, with
-// TARGET WINS for the bare `smith <ns> impact` form and the print/run forms
-// shadowing a project's own target literally named "impact" — the same
-// shadowing rule as list/help.
-func TestImpactReservedWord(t *testing.T) {
+// TestImpactTargetLiterallyNamedImpact: a project target literally named
+// "impact" stays runnable — the verb and the run grammar live in disjoint
+// positions now, so nothing is shadowed.
+func TestImpactTargetLiterallyNamedImpact(t *testing.T) {
 	repo := t.TempDir()
 	writeDispatchRepo(t, repo, map[string]manifestSpec{
-		"libs/impact":  {name: "impact", typ: "mock/std/lib@1"},
 		"libs/oranges": {name: "oranges", typ: "mock/fruit/oranges@1"},
 	}, map[string]typeSpec{
-		// oranges declares a target literally named "impact".
 		"mock/fruit/oranges@1": {targets: map[string][]string{"impact": {"echo impact-ran"}}},
 	})
 	t.Chdir(repo)
 
-	// Bare `smith libs impact`: TARGET WINS — the project named "impact"
-	// does not shadow the namespace-wide target run (nothing declares an
-	// "impact" target on THAT project; oranges's own is addressed below).
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	out, err := run(t, "libs", "impact")
-	if err != nil {
-		t.Fatalf("libs impact: %v\noutput:\n%s", err, out)
+	if _, err := run(t, "run", "libs", "oranges", "impact"); err != nil {
+		t.Fatalf("run libs oranges impact: %v", err)
 	}
 	if !slices.Equal(fake.runs, []string{"echo impact-ran"}) {
-		t.Errorf("steps = %v, want [echo impact-ran] (oranges's literal impact target ran)", fake.runs)
+		t.Errorf("steps = %v, want [echo impact-ran]", fake.runs)
 	}
 
-	// `smith libs oranges impact` shadows that literal target: the reserved
-	// print form wins and nothing runs.
-	fake.runs = nil
-	out, err = run(t, "libs", "oranges", "impact")
+	// And the verb still means the closure query.
+	out, err := run(t, "impact", "libs/oranges")
 	if err != nil {
-		t.Fatalf("oranges impact: %v", err)
+		t.Fatalf("impact: %v", err)
 	}
-	if want := "oranges\n"; out != want {
-		t.Errorf("output = %q, want %q (print form, not the impact target)", out, want)
-	}
-	if len(fake.runs) != 0 {
-		t.Errorf("steps ran despite the print form: %v", fake.runs)
+	if want := "libs/oranges\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
 }
 
-// TestImpactHelpPosition: [name, impact, help] reads as the impact RUN of a
-// target literally named "help" (the impact branch precedes the target-help
-// branch), not as help for a target named "impact".
-func TestImpactHelpPosition(t *testing.T) {
+// TestImpactHelpAsTargetName: "help" in the impact target position is a
+// target name like any other (the run form's no-declarers error proves the
+// reading); help lives under `smith show`.
+func TestImpactHelpAsTargetName(t *testing.T) {
 	repo := impactRepo(t, fruitOverrides())
 	t.Chdir(repo)
 
-	_, err := run(t, "libs", "oranges", "impact", "help")
-	if err == nil || !strings.Contains(err.Error(), `no project downstream of "oranges" declares target "help"`) {
-		t.Fatalf("error = %v, want the impact-run reading of a target named help", err)
+	_, err := run(t, "impact", "libs/oranges", "help")
+	if err == nil || !strings.Contains(err.Error(), `no project downstream of "libs/oranges" declares target "help"`) {
+		t.Fatalf("error = %v, want the no-declarers error for a target named help", err)
 	}
 }

@@ -469,14 +469,3 @@ func sortedStringKeysParams(m map[string]projecttype.Param) []string {
 	sort.Strings(keys)
 	return keys
 }
-
-// sortedStringKeys sorts the keys of a string map (shared by the types
-// views and the test fixtures).
-func sortedStringKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}

@@ -27,7 +27,7 @@ func makeFakeTools(t *testing.T, scripts map[string]string) {
 
 // doctorFixture builds a repo whose tool union spans all three sources:
 // repo tools (cookiecutter), project types (python/uv for alpha, smith-test-widget for
-// beta), and an attachment (uv for repo:python).
+// beta), and an attachment (uv for repo/python).
 func doctorFixture(t *testing.T) string {
 	return doctorFixtureRepo(t)
 }
@@ -48,9 +48,9 @@ func TestDoctorHealthy(t *testing.T) {
 	}
 	want := `toolchain:
   ✓ cookiecutter       fake-cc 1.0  (repo)
-  ✓ python             python 3.12  (alpha)
-  ✓ smith-test-widget  widget 2.0   (beta)
-  ✓ uv                 uv 0.4       (alpha, repo:python)
+  ✓ python             python 3.12  (libs/alpha)
+  ✓ smith-test-widget  widget 2.0   (libs/beta)
+  ✓ uv                 uv 0.4       (libs/alpha, repo/python)
 
 doctor: 4 ok, 0 missing
 `
@@ -75,9 +75,9 @@ func TestDoctorMissingToolIsUnhealthy(t *testing.T) {
 	}
 	want := `toolchain:
   ✓ cookiecutter       fake-cc 1.0  (repo)
-  ✓ python             python 3.12  (alpha)
-  ✗ smith-test-widget  missing      (beta)
-  ✓ uv                 uv 0.4       (alpha, repo:python)
+  ✓ python             python 3.12  (libs/alpha)
+  ✗ smith-test-widget  missing      (libs/beta)
+  ✓ uv                 uv 0.4       (libs/alpha, repo/python)
 
 doctor: 3 ok, 1 missing
 `
@@ -101,8 +101,8 @@ func TestDoctorVersionProbeFallsBackToUnknown(t *testing.T) {
 		t.Fatalf("doctor: %v", err)
 	}
 	for _, want := range []string{
-		"version unknown  (alpha)",
-		"version unknown  (alpha, repo:python)",
+		"version unknown  (libs/alpha)",
+		"version unknown  (libs/alpha, repo/python)",
 		"doctor: 4 ok, 0 missing",
 	} {
 		if !strings.Contains(out, want) {
@@ -133,11 +133,11 @@ func TestDoctorUnloadableTypeIsAFinding(t *testing.T) {
 		t.Fatalf("doctor error = %v, want errUnhealthy\noutput:\n%s", err, out)
 	}
 	if !strings.Contains(out, "warnings:") ||
-		!strings.Contains(out, `cannot check tools for alpha (type mock/std/lib@1): run smith sync`) {
+		!strings.Contains(out, `cannot check tools for libs/alpha (type mock/std/lib@1): run smith sync`) {
 		t.Errorf("output missing the unloadable-type finding:\n%s", out)
 	}
 	// The rest was still checked.
-	if !strings.Contains(out, "✓ smith-test-widget  widget 2.0   (beta)") ||
+	if !strings.Contains(out, "✓ smith-test-widget  widget 2.0   (libs/beta)") ||
 		!strings.Contains(out, "doctor: 3 ok, 0 missing, 1 warning(s)") {
 		t.Errorf("output missing continued checks or summary:\n%s", out)
 	}
@@ -199,7 +199,7 @@ func TestDoctorUntrustedTypeIsAFinding(t *testing.T) {
 	}
 	for _, want := range []string{
 		"warnings:",
-		"type mock/std/other@1 (used by beta) is not trusted — vet it (smith <ns> <name> help), then: smith trust mock/std/other@1",
+		"type mock/std/other@1 (used by libs/beta) is not trusted — vet it (smith show <ns>/<name> help), then: smith trust mock/std/other@1",
 		"doctor: 4 ok, 0 missing, 1 warning(s)",
 	} {
 		if !strings.Contains(out, want) {
@@ -207,7 +207,7 @@ func TestDoctorUntrustedTypeIsAFinding(t *testing.T) {
 		}
 	}
 	// The untrusted type's tools were still checked.
-	if !strings.Contains(out, "✓ smith-test-widget  widget 2.0") || !strings.Contains(out, "(beta)") {
+	if !strings.Contains(out, "✓ smith-test-widget  widget 2.0") || !strings.Contains(out, "(libs/beta)") {
 		t.Errorf("output missing the continued tool check:\n%s", out)
 	}
 }

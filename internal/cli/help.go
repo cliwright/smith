@@ -69,7 +69,7 @@ func (hc *helpContext) varsFor(t *projecttype.ProjectType) map[string]string {
 // varsForScope returns the rendering context of one type's block against
 // the given param scope (an include's scope for its own blocks).
 func (hc *helpContext) varsForScope(t *projecttype.ProjectType, params map[string]string) map[string]string {
-	vars := targetrun.ComputedVars(hc.absRoot, hc.project.Dir, hc.project.Manifest.Name, hc.resolved.Dirs[refOf(t)], hc.cliArgs)
+	vars := targetrun.ComputedVars(hc.absRoot, hc.project, hc.resolved.Dirs[refOf(t)], hc.cliArgs)
 	for key, value := range params {
 		vars[key] = value
 	}
@@ -118,9 +118,9 @@ func (hc *helpContext) writeTypeBlock(doc *bytes.Buffer, t *projecttype.ProjectT
 	p := hc.project
 	vars := hc.varsForScope(t, params)
 	if ns != "" {
-		fmt.Fprintf(doc, "# %s (include %s: %s@%d)\n\n", p.Manifest.Name, ns, t.Name, t.Version)
+		fmt.Fprintf(doc, "# %s (include %s: %s@%d)\n\n", p.Ref(), ns, t.Name, t.Version)
 	} else {
-		fmt.Fprintf(doc, "# %s (type %s@%d)\n\n", p.Manifest.Name, t.Name, t.Version)
+		fmt.Fprintf(doc, "# %s (type %s@%d)\n\n", p.Ref(), t.Name, t.Version)
 	}
 	if t.Description != "" {
 		fmt.Fprintf(doc, "%s\n\n", t.Description)
@@ -179,7 +179,7 @@ func (rc *repoContext) showTargetHelp(cmd *cobra.Command, p discovery.Project, t
 	}
 
 	var doc bytes.Buffer
-	fmt.Fprintf(&doc, "# %s:%s", p.Manifest.Name, targetName)
+	fmt.Fprintf(&doc, "# %s:%s", p.Ref(), targetName)
 	if ns != "" {
 		fmt.Fprintf(&doc, " (include %s: %s@%d)", ns, owner.Name, owner.Version)
 	} else if len(rt.Types) > 1 {

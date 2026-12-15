@@ -1,6 +1,6 @@
 // Package runner runs external commands as subprocesses. It exists so
 // commands that shell out — target execution for
-// `smith <ns> <name> <target>` — share one small, testable
+// `smith run <ns> <name> <target>` — share one small, testable
 // wrapper around os/exec instead of growing their own.
 //
 // Only the modes that exist today are built: run in a directory with chosen

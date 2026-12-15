@@ -1,6 +1,6 @@
 // Package cli implements the smith command-line interface: a cobra root
-// command with repo-level subcommands and a namespace-first dispatcher for
-// everything else. Every command is currently a stub.
+// command of repo-level subcommands, with all target running behind the
+// single `run` verb (see run.go for the grammar).
 package cli
 
 import (
@@ -23,18 +23,17 @@ func newRootCmd(version string) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "smith",
 		Short: "Smith — a language-agnostic monorepo build tool",
-		Long: `Smith is a namespace-first build tool for monorepos.
+		Long: `Smith is a build tool for monorepos.
 
-Top-level commands work on the repository as a whole; anything matching a
-namespace (libs, services, tools, images, …) is dispatched to that
-namespace's projects. See "smith help" for the full grammar.`,
-		Args:    cobra.ArbitraryArgs,
-		RunE:    dispatch,
-		Version: version,
-		// Errors are self-descriptive (they list available targets,
-		// attachments, or suggest `smith sync`); a runtime failure is not a
-		// usage mistake, so never dump the command tree after one.
+Repo-level commands work on the repository as a whole (init, new, sync,
+types, trust, doctor, tree, list, clean); "run" executes targets with a
+closed word-count grammar — see "smith run --help". "show", "impact", and
+"context" inspect one project by its namespaced reference <ns>/<name>.`,
+		// Errors are self-descriptive (they list available targets or
+		// suggest `smith sync`); a runtime failure is not a usage mistake,
+		// so never dump the command tree after one.
 		SilenceUsage: true,
+		Version:      version,
 	}
 	root.PersistentFlags().Int("parallel", 1,
 		"run N targets concurrently (default 1 = serial, deterministic output)")
@@ -42,12 +41,8 @@ namespace's projects. See "smith help" for the full grammar.`,
 		"bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache)")
 	root.PersistentFlags().Bool("silent", false,
 		"suppress the \"$ command\" echo of each step (headers, status lines, and step output are unaffected)")
-	root.PersistentFlags().BoolP("description", "d", false,
-		"print the addressed project's description (from its smith.yml) instead of running; takes a project: smith <name> --description or smith <ns> <name> --description")
 	root.PersistentFlags().String("env", "",
 		"select the environment: load dotenv/.<env>.env overlays and export SMITH_ENV to target steps (overrides $SMITH_ENV and repo.yml smith_env.default)")
-	root.PersistentFlags().Bool("context", false,
-		"print the resolved environment (annotated KEY=VALUE) for the addressed scope instead of running; bare 'smith --context' shows the repo-level dotenv view")
 
 	root.AddCommand(
 		newInitCmd(),
@@ -60,6 +55,10 @@ namespace's projects. See "smith help" for the full grammar.`,
 		newTreeCmd(),
 		newListCmd(),
 		newCleanCmd(),
+		newRunCmd(),
+		newShowCmd(),
+		newImpactCmd(),
+		newContextCmd(),
 	)
 	return root
 }
@@ -69,52 +68,6 @@ namespace's projects. See "smith help" for the full grammar.`,
 // stdout so it can be piped or redirected.
 func stdout(cmd *cobra.Command) io.Writer {
 	return cmd.OutOrStdout()
-}
-
-// dispatch handles invocations that did not match a subcommand: reserved
-// synthetic namespaces first (repo, services — routed before anything
-// name-based, since attachments/services share the project-name space), then
-// the positional grammar (namespaces, namespace-free project addressing, the
-// repo-wide target run) via dispatchPositional. Subcommand names stay
-// reserved — cobra routes them before this runs, so a project named "sync"
-// is shadowed by the sync command (documented, not coded around).
-//
-// Everything after the first standalone "--" is captured verbatim before any
-// routing: grammar args flow on to the namespace/repo/services dispatchers
-// (so the existing too-many-arguments errors are preserved when no "--" is
-// given), and the passthrough tokens become the invocation's SMITH_CLI_ARGS
-// (shell-quoted join), broadcast to every step of a target run.
-func dispatch(cmd *cobra.Command, args []string) error {
-	grammar, passthrough := splitPassthrough(cmd, args)
-	args = grammar
-	contextFlag, _ := cmd.Flags().GetBool("context")
-	descFlag, _ := cmd.Flags().GetBool("description")
-	if len(args) == 0 && !contextFlag {
-		return cmd.Help()
-	}
-	rc, err := loadRepoContext()
-	if err != nil {
-		return err
-	}
-	rc.cliArgs = joinPassthrough(passthrough)
-	if contextFlag {
-		return rc.dispatchContext(cmd, args)
-	}
-	if descFlag {
-		return rc.dispatchDescription(cmd, args)
-	}
-	// "repo" is a RESERVED namespace: the synthetic attachments namespace
-	// shadows any project_root directory literally named "repo".
-	if args[0] == "repo" {
-		return rc.dispatchRepo(cmd, args[1:])
-	}
-	// "services" is a RESERVED namespace too: the service-composition grammar
-	// shadows the directory namespace of the same name (projects under
-	// services/ stay reachable through repo-wide target runs).
-	if args[0] == servicesRootName {
-		return rc.dispatchServices(cmd, args[1:])
-	}
-	return rc.dispatchPositional(cmd, args)
 }
 
 // splitPassthrough separates the grammar args from the tokens after the

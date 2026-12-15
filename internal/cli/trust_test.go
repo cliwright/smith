@@ -55,7 +55,7 @@ func TestGateRefusesUntrustedType(t *testing.T) {
 
 	// The namespace-scoped and repo-wide readings of the same run both
 	// funnel through the gate.
-	for _, args := range [][]string{{"libs", "demo", "build"}, {"build"}} {
+	for _, args := range [][]string{{"run", "libs", "demo", "build"}, {"run", "build"}} {
 		_, err := run(t, args...)
 		if err == nil {
 			t.Fatalf("%v: want the trust gate refusal, got nil", args)
@@ -63,7 +63,7 @@ func TestGateRefusesUntrustedType(t *testing.T) {
 		for _, want := range []string{
 			"smith: refusing to run: 1 type(s) not trusted:",
 			`python/astral/lib@1  (untrusted — installed from registry "cliwright" via github)`,
-			"inspect: smith <ns> <name> help   trust: smith trust <ref>   (or smith trust --all)",
+			"inspect: smith show <ns>/<name> help   trust: smith trust <ref>   (or smith trust --all)",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%v error missing %q:\n%s", args, want, err)
@@ -100,7 +100,7 @@ func TestGateAllowsTrustedType(t *testing.T) {
 
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	out, err = run(t, "libs", "demo", "build")
+	out, err = run(t, "run", "libs", "demo", "build")
 	if err != nil {
 		t.Fatalf("run after trusting: %v\noutput:\n%s", err, out)
 	}
@@ -133,7 +133,7 @@ func TestGateRefusesStaleType(t *testing.T) {
 
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	_, err := run(t, "libs", "demo", "build")
+	_, err := run(t, "run", "libs", "demo", "build")
 	if err == nil {
 		t.Fatal("stale marker: want the trust gate refusal, got nil")
 	}
@@ -158,7 +158,7 @@ func TestGateBypassed(t *testing.T) {
 
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	out, err := run(t, "libs", "demo", "build")
+	out, err := run(t, "run", "libs", "demo", "build")
 	if err != nil {
 		t.Fatalf("bypassed run: %v\noutput:\n%s", err, out)
 	}
@@ -171,7 +171,7 @@ func TestGateCoversDependencyClosure(t *testing.T) {
 	repo := t.TempDir()
 	writeDispatchRepo(t, repo, map[string]manifestSpec{
 		"libs/app": {name: "app", typ: "mock/std/lib@1",
-			deps: []manifest.Dependency{{Project: "db", Targets: []string{"build"}, Before: []string{"build"}}}},
+			deps: []manifest.Dependency{{Project: "libs/db", Targets: []string{"build"}, Before: []string{"build"}}}},
 		"libs/db": {name: "db", typ: "mock/std/other@1"},
 	}, map[string]typeSpec{
 		"mock/std/lib@1":   {targets: map[string][]string{"build": {"echo app-build"}}},
@@ -184,7 +184,7 @@ func TestGateCoversDependencyClosure(t *testing.T) {
 
 	fake := &fakeExec{}
 	useFakeExec(t, fake)
-	_, err := run(t, "libs", "app", "build")
+	_, err := run(t, "run", "libs", "app", "build")
 	if err == nil {
 		t.Fatal("dependency-closure run: want the trust gate refusal, got nil")
 	}
@@ -210,16 +210,16 @@ func TestInspectionCommandsWorkUntrusted(t *testing.T) {
 
 	// Inspecting is part of deciding: none of these execute a plan, so the
 	// gate never blocks them, and the untrusted repo must stay usable.
-	if out, err := run(t, "libs", "demo", "list"); err != nil || !strings.Contains(out, "build") {
+	if out, err := run(t, "show", "libs/demo"); err != nil || !strings.Contains(out, "build") {
 		t.Errorf("list: err = %v, out = %q", err, out)
 	}
 	if out, err := run(t, "tree"); err != nil || !strings.Contains(out, "demo") {
 		t.Errorf("tree: err = %v, out = %q", err, out)
 	}
-	if out, err := run(t, "libs", "demo", "build", "help"); err != nil || out == "" {
+	if out, err := run(t, "show", "libs/demo", "build"); err != nil || out == "" {
 		t.Errorf("target help: err = %v, out = %q", err, out)
 	}
-	if out, err := run(t, "libs", "demo", "build", "--context"); err != nil || out == "" {
+	if out, err := run(t, "context", "libs/demo", "build"); err != nil || out == "" {
 		t.Errorf("--context: err = %v, out = %q", err, out)
 	}
 	if out, err := run(t, "types"); err != nil || !strings.Contains(out, "untrusted") {

@@ -28,7 +28,7 @@ func formatFixture(t *testing.T, steps map[string][]string, roots []Node) *Plan 
 }
 
 func TestExecuteEchoesStepsAndPrintsStatus(t *testing.T) {
-	plan := formatFixture(t, map[string][]string{"build": {"echo one", "echo two"}}, []Node{{"alpha", "build"}})
+	plan := formatFixture(t, map[string][]string{"build": {"echo one", "echo two"}}, []Node{{"libs/alpha", "build"}})
 	var out strings.Builder
 	f := &fakeRunner{}
 	stats, err := plan.Execute(context.Background(), f, "/repo", &out)
@@ -36,7 +36,7 @@ func TestExecuteEchoesStepsAndPrintsStatus(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 	text := out.String()
-	for _, want := range []string{"==> alpha:build", "$ echo one", "$ echo two", "✓ alpha:build ("} {
+	for _, want := range []string{"==> libs/alpha:build", "$ echo one", "$ echo two", "✓ libs/alpha:build ("} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output missing %q:\n%s", want, text)
 		}
@@ -47,7 +47,7 @@ func TestExecuteEchoesStepsAndPrintsStatus(t *testing.T) {
 }
 
 func TestExecuteSilentSuppressesEchoOnly(t *testing.T) {
-	plan := formatFixture(t, map[string][]string{"build": {"echo one"}}, []Node{{"alpha", "build"}})
+	plan := formatFixture(t, map[string][]string{"build": {"echo one"}}, []Node{{"libs/alpha", "build"}})
 	plan.Silent = true
 	var out strings.Builder
 	f := &fakeRunner{}
@@ -58,7 +58,7 @@ func TestExecuteSilentSuppressesEchoOnly(t *testing.T) {
 	if strings.Contains(text, "$ echo one") {
 		t.Errorf("silent run echoed the step:\n%s", text)
 	}
-	if !strings.Contains(text, "==> alpha:build") || !strings.Contains(text, "✓ alpha:build") {
+	if !strings.Contains(text, "==> libs/alpha:build") || !strings.Contains(text, "✓ libs/alpha:build") {
 		t.Errorf("silent run lost header or status:\n%s", text)
 	}
 	if len(f.runs) != 1 {
@@ -67,7 +67,7 @@ func TestExecuteSilentSuppressesEchoOnly(t *testing.T) {
 }
 
 func TestExecuteColorizesWhenStyleEnabled(t *testing.T) {
-	plan := formatFixture(t, map[string][]string{"build": {"echo one"}}, []Node{{"alpha", "build"}})
+	plan := formatFixture(t, map[string][]string{"build": {"echo one"}}, []Node{{"libs/alpha", "build"}})
 	plan.Style = term.Style{Enabled: true}
 	var out strings.Builder
 	f := &fakeRunner{}
@@ -79,13 +79,13 @@ func TestExecuteColorizesWhenStyleEnabled(t *testing.T) {
 		t.Errorf("enabled style produced no ANSI codes:\n%s", text)
 	}
 	// The unstyled content is still there.
-	if !strings.Contains(text, "==> alpha:build") || !strings.Contains(text, "$ echo one") {
+	if !strings.Contains(text, "==> libs/alpha:build") || !strings.Contains(text, "$ echo one") {
 		t.Errorf("colored output lost content:\n%s", text)
 	}
 }
 
 func TestExecuteFailurePrintsFailureMarkerAndPartialStats(t *testing.T) {
-	plan := formatFixture(t, map[string][]string{"build": {"echo one"}}, []Node{{"alpha", "build"}})
+	plan := formatFixture(t, map[string][]string{"build": {"echo one"}}, []Node{{"libs/alpha", "build"}})
 	var out strings.Builder
 	f := &fakeRunner{failOn: "echo one"}
 	stats, err := plan.Execute(context.Background(), f, "/repo", &out)
@@ -93,7 +93,7 @@ func TestExecuteFailurePrintsFailureMarkerAndPartialStats(t *testing.T) {
 		t.Fatal("Execute: want failure, got nil")
 	}
 	text := out.String()
-	if !strings.Contains(text, "✗ alpha:build (") {
+	if !strings.Contains(text, "✗ libs/alpha:build (") {
 		t.Errorf("output missing failure marker:\n%s", text)
 	}
 	if strings.Contains(text, "✓") {

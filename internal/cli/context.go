@@ -1,11 +1,11 @@
 package cli
 
-// --context: print the resolved, annotated effective environment for an
-// addressed scope instead of running anything. It shares the run's
+// The context command prints the resolved, annotated effective environment
+// for an addressed scope instead of running anything. It shares the run's
 // resolution machinery — selector resolution, lock-verified types, param
 // merging, dotenv loading, the overlay error policy — so what it prints is
 // what a step would see. The os environment layer is deliberately excluded:
-// `env` shows that, and --context is about what smith contributes.
+// `env` shows that, and context is about what smith contributes.
 
 import (
 	"fmt"
@@ -23,11 +23,65 @@ import (
 	"github.com/cliwright/smith/internal/targetrun"
 )
 
-// envEntry is one annotated line of --context output: a KEY=VALUE pair and
+// envEntry is one annotated line of context output: a KEY=VALUE pair and
 // the layer whose value wins.
 type envEntry struct {
 	kv     string
 	source string
+}
+
+// smith context                      the repo-level view
+// smith context libs/auth            one project's resolved environment
+// smith context libs/auth test       one target's view
+// smith context repo/schemas         an attachment's view
+func newContextCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "context [<ns>/<name> | repo/<alias> [<target>]]",
+		Short: "Print the resolved environment for a scope instead of running",
+		Long: `Print the resolved, annotated environment a run would see — the
+selector, the dotenv layers, type and manifest environment, and the
+computed SMITH_* vars — with the layer each winning value came from.
+
+Bare "smith context" shows the repo-level view; a namespaced project
+reference (optionally with a target) shows that scope. Shares the run's
+resolution machinery, so what it prints is what a step would see.`,
+		Args:         cobra.RangeArgs(0, 2),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runContext(cmd, args)
+		},
+	}
+}
+
+func runContext(cmd *cobra.Command, args []string) error {
+	grammar, passthrough := splitPassthrough(cmd, args)
+	args = grammar
+	rc, err := loadRepoContext()
+	if err != nil {
+		return err
+	}
+	rc.cliArgs = joinPassthrough(passthrough)
+	if len(args) == 0 {
+		return rc.printRepoContext(cmd)
+	}
+	p, ok := projectByRef(rc.allProjects(), args[0])
+	if !ok {
+		return fmt.Errorf("unknown project %q (projects: %s — see \"smith list --projects\")",
+			args[0], strings.Join(projectRefs(rc.allProjects()), ", "))
+	}
+	target := ""
+	if len(args) == 2 {
+		rt, err := rc.typeFor(p)
+		if err != nil {
+			return err
+		}
+		if _, ok := rt.ByTarget[args[1]]; !ok {
+			return fmt.Errorf("project %q (%s) has no target %q (targets: %s)",
+				p.Ref(), rt.TypeLabel(), args[1], strings.Join(sortedKeys(rt.ByTarget), ", "))
+		}
+		target = args[1]
+	}
+	return rc.printProjectContext(cmd, p, target, false)
 }
 
 // resolveEnvOrigin determines the environment selector and where it came
@@ -52,45 +106,14 @@ func (rc *repoContext) resolveEnvOrigin(cmd *cobra.Command) (value, origin strin
 	return "", "", nil
 }
 
-// dispatchContext routes `smith --context ...`: print the resolved
-// environment for the addressed scope instead of running anything. It
-// shares resolvePositional with the run path, so namespace-free project
-// addressing and the precedence rules (PROJECT WINS for 2+ args; 1-arg
-// namespace → repo-wide target → bare project) behave exactly as execution;
-// only the rendered view differs — a bare project name prints its
-// environment where the run path would list its targets.
-func (rc *repoContext) dispatchContext(cmd *cobra.Command, args []string) error {
-	if len(args) == 0 {
-		// Bare `smith --context` — the repo-level view.
-		return rc.printRepoContext(cmd)
-	}
-	if args[0] == "repo" {
-		return rc.dispatchRepoContext(cmd, args[1:])
-	}
-	route, err := rc.resolvePositional(args)
-	if err != nil {
-		return err
-	}
-	switch route.kind {
-	case routeNamespace:
-		return rc.dispatchNamespaceContext(cmd, route.ns, route.rest)
-	case routeAttachment:
-		return rc.dispatchAttachmentContext(cmd, route.project, route.rest)
-	case routeBareProject, routeBareAttachment:
-		return rc.printProjectContext(cmd, route.project, "", false)
-	case routeBareTarget:
-		return rc.printTargetContext(cmd, route.rest[0], rc.projects, "this repository")
-	default:
-		if len(args) == 1 {
-			// An undeclared bare name renders the repo-wide target
-			// view's error — the same one a run reports.
-			return rc.printTargetContext(cmd, args[0], rc.projects, "this repository")
-		}
-		return fmt.Errorf("--context: unexpected arguments %q", strings.Join(args, " "))
-	}
+// resolveEnv determines the environment selector for this run; see
+// resolveEnvOrigin for the full precedence.
+func (rc *repoContext) resolveEnv(cmd *cobra.Command) (string, error) {
+	value, _, err := rc.resolveEnvOrigin(cmd)
+	return value, err
 }
 
-// printRepoContext is the bare `smith --context` view: the resolved selector
+// printRepoContext is the bare `smith context` view: the resolved selector
 // and the repo-level dotenv layers, listed literally (keys may repeat across
 // base and overlay). No overlay-exists policy here: a project-level file may
 // still satisfy a run — this view shows what the repo level actually holds.
@@ -128,109 +151,8 @@ func (rc *repoContext) printRepoContext(cmd *cobra.Command) error {
 	return nil
 }
 
-// dispatchNamespaceContext handles "smith <ns> ... --context": a project's
-// resolved environment, or — target-wins, mirroring execution — every
-// project in the namespace declaring the named target.
-func (rc *repoContext) dispatchNamespaceContext(cmd *cobra.Command, ns string, rest []string) error {
-	nsProjects := rc.projectsIn(ns)
-	if len(rest) == 0 || rest[0] == "list" {
-		return fmt.Errorf("smith %s --context needs a project or a target (e.g. \"smith %s <name> --context\")", ns, ns)
-	}
-	if len(rest) > 2 {
-		return fmt.Errorf("too many arguments: %s", strings.Join(rest, " "))
-	}
-	if p, isProject := projectByName(nsProjects, rest[0]); isProject {
-		target := ""
-		if len(rest) == 2 {
-			rt, err := rc.typeFor(p)
-			if err != nil {
-				return err
-			}
-			if _, ok := rt.ByTarget[rest[1]]; !ok {
-				return fmt.Errorf("project %q (%s) has no target %q (targets: %s)",
-					p.Manifest.Name, rt.TypeLabel(), rest[1], strings.Join(sortedKeys(rt.ByTarget), ", "))
-			}
-			target = rest[1]
-		}
-		return rc.printProjectContext(cmd, p, target, false)
-	}
-	if len(rest) == 1 {
-		return rc.printTargetContext(cmd, rest[0], nsProjects, fmt.Sprintf("namespace %q", ns))
-	}
-	return unknownProjectError(ns, rest[0], nsProjects)
-}
-
-// dispatchRepoContext handles "smith repo <name> [--context]": the
-// attachment's resolved environment (repo-level dotenv applies; attachments
-// have no project-level dotenv of their own). The per-attachment view is
-// shared with crispy alias addressing via dispatchAttachmentContext.
-func (rc *repoContext) dispatchRepoContext(cmd *cobra.Command, rest []string) error {
-	attachments := rc.attachments()
-	if len(rest) == 0 || rest[0] == "list" {
-		return fmt.Errorf("smith repo --context needs an attachment (e.g. \"smith repo <name> --context\")")
-	}
-	att, ok := projectByName(attachments, rest[0])
-	if !ok {
-		if len(attachments) == 0 {
-			return fmt.Errorf("unknown repo target %q (no repo targets defined; add a repo_targets entry to %s)",
-				rest[0], filepath.Join(cacheDirName, repoYMLName))
-		}
-		return fmt.Errorf("unknown repo target %q (repo targets: %s)",
-			rest[0], strings.Join(projectNames(attachments), ", "))
-	}
-	return rc.dispatchAttachmentContext(cmd, att, rest[1:])
-}
-
-// dispatchAttachmentContext renders one attachment's resolved environment;
-// rest is the args after the alias (empty for the whole attachment, or a
-// single target for the per-target view).
-func (rc *repoContext) dispatchAttachmentContext(cmd *cobra.Command, att discovery.Project, rest []string) error {
-	if len(rest) == 0 {
-		return rc.printProjectContext(cmd, att, "", false)
-	}
-	if len(rest) > 1 {
-		return fmt.Errorf("too many arguments: %s", strings.Join(append([]string{att.Manifest.Name}, rest...), " "))
-	}
-	rt, err := rc.typeFor(att)
-	if err != nil {
-		return err
-	}
-	if _, ok := rt.ByTarget[rest[0]]; !ok {
-		return fmt.Errorf("repo target %q (%s) has no target %q (targets: %s)",
-			att.Manifest.Name, rt.TypeLabel(), rest[0], strings.Join(sortedKeys(rt.ByTarget), ", "))
-	}
-	return rc.printProjectContext(cmd, att, rest[0], false)
-}
-
-// printTargetContext prints the context of every project in scope that
-// declares the target.
-func (rc *repoContext) printTargetContext(cmd *cobra.Command, target string, projects []discovery.Project, scope string) error {
-	var declared []discovery.Project
-	for _, p := range projects {
-		rt, err := rc.typeFor(p)
-		if err != nil {
-			return err
-		}
-		if _, ok := rt.ByTarget[target]; ok {
-			declared = append(declared, p)
-		}
-	}
-	if len(declared) == 0 {
-		return fmt.Errorf("no project in %s has a %q target", scope, target)
-	}
-	for i, p := range declared {
-		if i > 0 {
-			fmt.Fprintln(stdout(cmd))
-		}
-		if err := rc.printProjectContext(cmd, p, target, true); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // printProjectContext prints one project's annotated effective environment;
-// with header, prefixed by "# <name> (<refs>)" — every declared type ref,
+// with header, prefixed by "# <ref> (<refs>)" — every declared type ref,
 // comma-joined — for multi-project views.
 func (rc *repoContext) printProjectContext(cmd *cobra.Command, p discovery.Project, target string, header bool) error {
 	entries, err := rc.projectEnvEntries(cmd, p, target)
@@ -239,7 +161,7 @@ func (rc *repoContext) printProjectContext(cmd *cobra.Command, p discovery.Proje
 	}
 	out := stdout(cmd)
 	if header {
-		fmt.Fprintf(out, "# %s (%s)\n", p.Manifest.Name, p.Manifest.Types.String())
+		fmt.Fprintf(out, "# %s (%s)\n", p.Ref(), p.Manifest.Types.String())
 	}
 	printEntries(out, entries)
 	return nil
@@ -289,7 +211,7 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 		for key, value := range scopeParams {
 			context[key] = value
 		}
-		for key, value := range targetrun.ComputedVars(absRoot, p.Dir, p.Manifest.Name, rt.Dirs[refOf(t)], rc.cliArgs) {
+		for key, value := range targetrun.ComputedVars(absRoot, p, rt.Dirs[refOf(t)], rc.cliArgs) {
 			context[key] = value
 		}
 		return context
@@ -336,7 +258,7 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 	}
 	if projEnabled {
 		dir := filepath.Join(absRoot, filepath.FromSlash(p.Dir))
-		layers, err := dotenv.LoadStack(dir, env, fmt.Sprintf("project %q (smith.yml)", p.Manifest.Name))
+		layers, err := dotenv.LoadStack(dir, env, fmt.Sprintf("project %q (smith.yml)", p.Ref()))
 		if err != nil {
 			return nil, err
 		}
@@ -395,6 +317,7 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 
 	set("SMITH_REPO_ROOT", absRoot, "computed")
 	set("SMITH_PROJECT", p.Manifest.Name, "computed")
+	set("SMITH_NAMESPACE", p.Namespace, "computed")
 	if target != "" {
 		set("SMITH_TARGET", target, "computed")
 	} else {

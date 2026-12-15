@@ -47,12 +47,12 @@ smith-shop
 ```
 
 ```sh
-smith payments list    # what can I run?
-smith payments test    # run it
+smith show libs/payments        # what can I run?
+smith run libs payments test    # run it
 ```
 
 ```text
-==> payments:test
+==> libs/payments:test
 $ uv run pytest
 ...
 ```
@@ -69,12 +69,12 @@ version: 1
 name: shop-api
 type: python/astral/lib@1
 depends_on:
-  - payments        # payments' build runs before this project's build
+  - libs/payments   # libs/payments' build runs before this project's build
 ```
 
 ```sh
-smith shop-api build     # builds payments first, then shop-api
-smith build              # every project with a build target, in order
+smith run services shop-api build   # builds payments first, then shop-api
+smith run build                     # every project with a build target, in order
 ```
 
 ## Key concepts
@@ -104,7 +104,7 @@ installs tools; it expects them on your `PATH`. See
 
 ## Where to next
 
-- [Core concepts](concepts.md) for the full model: namespaces, services,
+- [Core concepts](concepts.md) for the full model: namespaces, workflows,
   repo targets, multi-type projects
 - [Running targets](running-targets.md) for the command grammar
-- [Environments](environments.md) for `--env`, dotenv files, and `--context`
+- [Environments](environments.md) for `--env`, dotenv files, and `context`

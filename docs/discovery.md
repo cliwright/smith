@@ -54,15 +54,14 @@ root like `libs/teams` joins the same namespace: its projects live at
 `libs/teams/<name>` and answer to `libs`. Several roots can share one
 namespace.
 
-Because names are unique repo-wide, namespaces are a convenience for
-grouping and addressing, not a requirement. See
+Names must be unique within a namespace; the canonical project
+reference is `<namespace>/<name>`. See
 [Running targets](running-targets.md) for how addressing resolves.
 
-One special case: a root literally named `services` does double duty.
-Directories under it are ordinary projects, and any `*.yml` file directly
-inside it is a service definition (a named composition of projects; see
-[Core concepts](concepts.md#services)). Likewise, the names `repo` and
-`services` are reserved as command keywords and always route there.
+One reserved directory: `workflows/` at the repo root holds workflow
+definitions (named compositions of target runs; see
+[Core concepts](concepts.md#workflows)). It is config, not a project root —
+no `smith.yml` discovery happens there.
 
 ## Seeing what Smith found
 

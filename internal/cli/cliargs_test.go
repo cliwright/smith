@@ -44,7 +44,7 @@ func TestCliArgsRunForm(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			args := append([]string{"libs", "alpha", "env.get", "--"}, tt.pass...)
+			args := append([]string{"run", "libs", "alpha", "env.get", "--"}, tt.pass...)
 			f := &fakeExec{}
 			useFakeExec(t, f)
 			if _, err := run(t, args...); err != nil {
@@ -68,9 +68,9 @@ func TestCliArgsInterspersedFlags(t *testing.T) {
 	t.Chdir(repo)
 
 	for _, args := range [][]string{
-		{"--env", "dev", "libs", "alpha", "env.get", "--", "--dry-run"},
-		{"--env=dev", "libs", "alpha", "env.get", "--", "--dry-run"},
-		{"libs", "alpha", "env.get", "--env", "dev", "--", "--dry-run"},
+		{"--env", "dev", "run", "libs", "alpha", "env.get", "--", "--dry-run"},
+		{"run", "--env=dev", "libs", "alpha", "env.get", "--", "--dry-run"},
+		{"run", "libs", "alpha", "env.get", "--env", "dev", "--", "--dry-run"},
 	} {
 		f := &fakeExec{}
 		useFakeExec(t, f)
@@ -95,7 +95,7 @@ func TestCliArgsNoDash(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	if _, err := run(t, "libs", "alpha", "env.get"); err != nil {
+	if _, err := run(t, "run", "libs", "alpha", "env.get"); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if !slices.Equal(f.runs, []string{"echo "}) {
@@ -105,7 +105,7 @@ func TestCliArgsNoDash(t *testing.T) {
 		t.Errorf("env missing empty SMITH_CLI_ARGS: %v", f.envs[0])
 	}
 
-	if _, err := run(t, "libs", "alpha", "env.get", "extra"); err == nil ||
+	if _, err := run(t, "run", "libs", "alpha", "env.get", "extra"); err == nil ||
 		!strings.Contains(err.Error(), "too many arguments") {
 		t.Errorf("no-dash excess args: err = %v, want too-many-arguments", err)
 	}
@@ -120,7 +120,7 @@ func TestCliArgsHelpAfterDash(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	out, err := run(t, "libs", "alpha", "env.get", "--", "--help")
+	out, err := run(t, "run", "libs", "alpha", "env.get", "--", "--help")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestCliArgsBroadcast(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	if _, err := run(t, "libs", "env.get", "--", "--dry-run"); err != nil {
+	if _, err := run(t, "run", "libs", "env.get", "--", "--dry-run"); err != nil {
 		t.Fatalf("namespace-wide: %v", err)
 	}
 	want := []string{"echo --dry-run", "echo --dry-run"}
@@ -153,7 +153,7 @@ func TestCliArgsBroadcast(t *testing.T) {
 
 	f2 := &fakeExec{}
 	useFakeExec(t, f2)
-	if _, err := run(t, "env.get", "--", "--dry-run"); err != nil {
+	if _, err := run(t, "run", "env.get", "--", "--dry-run"); err != nil {
 		t.Fatalf("repo-wide: %v", err)
 	}
 	if !slices.Equal(f2.runs, want) {
@@ -171,8 +171,8 @@ func TestCliArgsRepoAttachment(t *testing.T) {
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	if _, err := run(t, "repo", "python", "setup", "--", "--dry-run"); err != nil {
-		t.Fatalf("repo python setup: %v", err)
+	if _, err := run(t, "run", "repo", "python", "setup", "--", "--dry-run"); err != nil {
+		t.Fatalf("run repo python setup: %v", err)
 	}
 	for i, env := range f.envs {
 		if !envHas(env, "SMITH_CLI_ARGS=--dry-run") {
@@ -181,17 +181,17 @@ func TestCliArgsRepoAttachment(t *testing.T) {
 	}
 }
 
-// TestCliArgsServicesRun: service runs inherit the passthrough at every
-// component's steps.
-func TestCliArgsServicesRun(t *testing.T) {
+// TestCliArgsWorkflowRun: workflow runs inherit the passthrough at every
+// step's constituent steps.
+func TestCliArgsWorkflowRun(t *testing.T) {
 	repo := t.TempDir()
-	authServiceFixture(t, repo)
+	workflowFixture(t, repo)
 	t.Chdir(repo)
 
 	f := &fakeExec{}
 	useFakeExec(t, f)
-	if _, err := run(t, "services", "auth", "deploy", "--", "--dry-run"); err != nil {
-		t.Fatalf("services auth deploy: %v", err)
+	if _, err := run(t, "run", "workflow", "release", "ship", "--", "--dry-run"); err != nil {
+		t.Fatalf("run workflow release ship: %v", err)
 	}
 	if len(f.envs) == 0 {
 		t.Fatal("no steps ran")
@@ -203,13 +203,13 @@ func TestCliArgsServicesRun(t *testing.T) {
 	}
 }
 
-// TestCliArgsContextRow: the --context view shows the invocation's
+// TestCliArgsContextRow: the context view shows the invocation's
 // passthrough among the computed vars.
 func TestCliArgsContextRow(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "libs", "alpha", "--context", "--", "--dry-run")
+	out, err := run(t, "context", "libs/alpha", "--", "--dry-run")
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}

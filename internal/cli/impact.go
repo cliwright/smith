@@ -10,6 +10,50 @@ import (
 	"github.com/cliwright/smith/internal/targetrun"
 )
 
+// newImpactCmd answers "I changed this project — what cares?": the seed's
+// transitive dependents (print form) or a target run over the whole
+// downstream line (run form).
+//
+//	smith impact libs/auth         print the downstream closure, seed first
+//	smith impact libs/auth test    run test over the closure
+func newImpactCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "impact <ns>/<name> [target]",
+		Short: "Print or run over a project's downstream dependency closure",
+		Long: `Impact answers the reverse-dependency question: "I changed this
+project — what cares?"
+
+With only a project reference, prints the seed plus everything that
+transitively depends on it, one ref per line, dependency-first. It loads
+no types, so it works even in a repo with nothing installed.
+
+With a target, runs that target over the closure as one ordinary plan:
+closure members whose types declare the target become roots (seed first),
+the rest are skipped and reported. Everything a normal run gives you
+applies unchanged: the trust gate, the environment, fail-fast.`,
+		Args:         cobra.RangeArgs(1, 2),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runImpactDispatch(cmd, args)
+		},
+	}
+}
+
+func runImpactDispatch(cmd *cobra.Command, args []string) error {
+	rc, err := loadRepoContext()
+	if err != nil {
+		return err
+	}
+	seed, ok := projectByRef(rc.projects, args[0])
+	if !ok {
+		return fmt.Errorf("unknown project %q (see \"smith list --projects\")", args[0])
+	}
+	if len(args) == 1 {
+		return rc.printImpact(cmd, seed)
+	}
+	return rc.runImpact(cmd, seed, args[1])
+}
+
 // impactClosure returns the seed plus its transitive dependents, ordered
 // dependency-first: the seed, then each dependent after everything in the
 // closure it (transitively) depends on. Reverse edges are the manifest
@@ -18,10 +62,10 @@ import (
 // the topological pass cannot stall; a stall is an internal error, not
 // user input.
 func impactClosure(projects []discovery.Project, seed discovery.Project) ([]discovery.Project, error) {
-	byName := make(map[string]discovery.Project, len(projects))
-	dependents := map[string][]string{} // dependency -> projects that directly depend on it
+	byRef := make(map[string]discovery.Project, len(projects))
+	dependents := map[string][]string{} // dependency ref -> refs that directly depend on it
 	for _, p := range projects {
-		byName[p.Manifest.Name] = p
+		byRef[p.Ref()] = p
 		seen := map[string]bool{}
 		for _, dep := range p.Manifest.DependsOn {
 			// Repo attachments are not projects: they are never impact
@@ -32,19 +76,19 @@ func impactClosure(projects []discovery.Project, seed discovery.Project) ([]disc
 			}
 			if !seen[dep.Project] {
 				seen[dep.Project] = true
-				dependents[dep.Project] = append(dependents[dep.Project], p.Manifest.Name)
+				dependents[dep.Project] = append(dependents[dep.Project], p.Ref())
 			}
 		}
 	}
 
 	// members: the seed plus every project reachable from it up the
 	// reverse edges.
-	members := map[string]bool{seed.Manifest.Name: true}
-	queue := []string{seed.Manifest.Name}
+	members := map[string]bool{seed.Ref(): true}
+	queue := []string{seed.Ref()}
 	for len(queue) > 0 {
-		name := queue[0]
+		ref := queue[0]
 		queue = queue[1:]
-		for _, dependent := range dependents[name] {
+		for _, dependent := range dependents[ref] {
 			if !members[dependent] {
 				members[dependent] = true
 				queue = append(queue, dependent)
@@ -58,33 +102,33 @@ func impactClosure(projects []discovery.Project, seed discovery.Project) ([]disc
 	// The queue is kept sorted for a deterministic order.
 	indegree := map[string]int{}
 	edges := map[string][]string{}
-	for name := range members {
-		indegree[name] = 0
+	for ref := range members {
+		indegree[ref] = 0
 	}
-	for name := range members {
+	for ref := range members {
 		seen := map[string]bool{}
-		for _, dep := range byName[name].Manifest.DependsOn {
+		for _, dep := range byRef[ref].Manifest.DependsOn {
 			if members[dep.Project] && !seen[dep.Project] {
 				seen[dep.Project] = true
-				indegree[name]++
-				edges[dep.Project] = append(edges[dep.Project], name)
+				indegree[ref]++
+				edges[dep.Project] = append(edges[dep.Project], ref)
 			}
 		}
 	}
 	var ready []string
-	for name, n := range indegree {
+	for ref, n := range indegree {
 		if n == 0 {
-			ready = append(ready, name)
+			ready = append(ready, ref)
 		}
 	}
 	sort.Strings(ready)
 	var out []discovery.Project
 	for len(ready) > 0 {
-		name := ready[0]
+		ref := ready[0]
 		ready = ready[1:]
-		out = append(out, byName[name])
+		out = append(out, byRef[ref])
 		var freed []string
-		for _, dependent := range edges[name] {
+		for _, dependent := range edges[ref] {
 			indegree[dependent]--
 			if indegree[dependent] == 0 {
 				freed = append(freed, dependent)
@@ -101,7 +145,7 @@ func impactClosure(projects []discovery.Project, seed discovery.Project) ([]disc
 	return out, nil
 }
 
-// printImpact lists the seed's downstream closure, one project name per
+// printImpact lists the seed's downstream closure, one project ref per
 // line, seed first. Inspection never blocks on trust or custody: no types
 // are loaded.
 func (rc *repoContext) printImpact(cmd *cobra.Command, seed discovery.Project) error {
@@ -111,7 +155,7 @@ func (rc *repoContext) printImpact(cmd *cobra.Command, seed discovery.Project) e
 	}
 	out := stdout(cmd)
 	for _, p := range closure {
-		fmt.Fprintln(out, p.Manifest.Name)
+		fmt.Fprintln(out, p.Ref())
 	}
 	return nil
 }
@@ -138,14 +182,14 @@ func (rc *repoContext) runImpact(cmd *cobra.Command, seed discovery.Project, tar
 			return err
 		}
 		if _, ok := rt.ByTarget[target]; ok {
-			roots = append(roots, targetrun.Node{Project: p.Manifest.Name, Target: target})
+			roots = append(roots, targetrun.Node{Project: p.Ref(), Target: target})
 		} else {
 			skipped++
 		}
 	}
 
 	if len(roots) == 0 {
-		return fmt.Errorf("no project downstream of %q declares target %q", seed.Manifest.Name, target)
+		return fmt.Errorf("no project downstream of %q declares target %q", seed.Ref(), target)
 	}
 	plan, err := targetrun.Build(rc.allProjects(), rc.typeFor, roots, rc.repoRoot, rc.cliArgs)
 	if err != nil {
@@ -154,7 +198,7 @@ func (rc *repoContext) runImpact(cmd *cobra.Command, seed discovery.Project, tar
 	var extras []string
 	if skipped > 0 {
 		extras = append(extras, fmt.Sprintf("skipped %d (type has no '%s' target) downstream of %q",
-			skipped, target, seed.Manifest.Name))
+			skipped, target, seed.Ref()))
 	}
 	return rc.executePlan(cmd, plan, extras...)
 }

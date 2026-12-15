@@ -29,7 +29,8 @@ func writeDotenvFile(t *testing.T, dir, name, content string) {
 func buildDotenvPlan(t *testing.T, repo string, projectDotenv bool, typeEnv, manifestEnv map[string]string) *Plan {
 	t.Helper()
 	proj := discovery.Project{
-		Dir: "libs/alpha",
+		Dir:       "libs/alpha",
+		Namespace: "libs",
 		Manifest: &manifest.Manifest{
 			Version:     1,
 			Name:        "alpha",
@@ -48,7 +49,7 @@ func buildDotenvPlan(t *testing.T, repo string, projectDotenv bool, typeEnv, man
 		WorkingDir:  projecttype.WorkingDirRepo,
 	}
 	typeFor := func(discovery.Project) (*Resolved, error) { return resolvedOf(repo+"/.smith/types", typ), nil }
-	plan, err := Build([]discovery.Project{proj}, typeFor, []Node{{"alpha", "build"}}, repo, "")
+	plan, err := Build([]discovery.Project{proj}, typeFor, []Node{{"libs/alpha", "build"}}, repo, "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -167,7 +168,7 @@ func TestPrepareDotenvMissingBase(t *testing.T) {
 
 	plan = buildDotenvPlan(t, repo, true, nil, nil) // project opted in, no dir
 	err = plan.PrepareDotenv(repo)
-	if err == nil || !strings.Contains(err.Error(), `"alpha"`) {
+	if err == nil || !strings.Contains(err.Error(), `"libs/alpha"`) {
 		t.Errorf("missing project base error = %v, want it to name the project", err)
 	}
 }

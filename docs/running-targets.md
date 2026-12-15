@@ -2,67 +2,71 @@
 
 ## The grammar
 
-Every run command follows one shape:
+Every run goes through the `run` verb, and the word count selects the
+scope:
 
 ```text
-smith <namespace> <project> <target>
+smith run <target>                   # repo-wide
+smith run <ns> <target>              # namespace-wide
+smith run <ns> <project> <target>    # one project
 ```
-
-Project names are unique across the repo, so a uniquely named project does
-not need its namespace:
 
 ```sh
-smith libs auth test    # namespaced
-smith auth test         # same thing
+smith run libs auth test    # one project
+smith run libs test         # every project in libs that has test
+smith run test              # every project in the repo that has test
 ```
 
-Useful forms at a glance:
+Project references are always namespaced — `<namespace>/<name>` in
+manifests, workflows, and output. Names must be unique within their
+namespace only, so `libs/docs` and `apps/docs` coexist.
+
+Two reserved words sit in the first position after `run`, both synthetic
+namespaces:
 
 | Command | What it does |
 |---|---|
-| `smith` | Prints help |
-| `smith list` | Lists namespaces (the project roots) plus `repo` |
-| `smith <ns>` | Lists projects in the namespace |
-| `smith <name>` | Lists one project's targets |
-| `smith <name> list` | Same, explicit |
-| `smith <name> help` | Help for the project and its type |
-| `smith <name> <target> help` | Help for one target |
-| `smith <ns> <target>` | Runs the target on every project in the namespace that has it |
-| `smith <target>` | Runs the target repo-wide |
-| `smith repo <alias> <target>` | Runs an attachment (a repo-level target) |
-| `smith services <name> <target>` | Runs a service target across its components |
+| `smith run repo <alias> <target>` | Runs an attachment (a repo-level target) |
+| `smith run workflow <name> <target>` | Runs a workflow target across its steps |
+| `smith run workflow <name> graph <target>` | Prints the execution order, runs nothing |
 
 Target names may carry one dot segment (`env.get`, `env.put`), so tooling
-types can group related commands: `smith tooling env.get`.
+types can group related commands: `smith run tooling env env.get`.
 
-## How Smith reads your words
+## No disambiguation table
 
-When the first word after `smith` is not a command or a reserved keyword,
-Smith resolves it like this:
+The grammar is closed: after `run`, the first word is `repo`, `workflow`,
+or the start of the word-count forms. Nothing is ever resolved by "did you
+mean the project or the namespace" — a project named `build`, a namespace
+named `test`, and a target named `deploy` never collide, because position
+and word count decide. Subcommand names can't shadow your projects either:
+`run` owns the whole run grammar.
 
-- **Two or more words:** an exact project name wins. `smith libs build`
-  runs project `libs`'s `build` target if a project named `libs` exists;
-  otherwise `libs` reads as a namespace.
-- **One word:** namespace first, then a repo-wide target, then a project
-  name. `smith build` never gets shadowed by a project named `build`; it
-  still runs `build` everywhere.
-- **Reserved words:** `repo` and `services` route to their own grammars
-  and always win. `list` and `help` are reserved in grammar positions.
-  Command names (`sync`, `new`, `tree`, …) win over same-named projects.
+## Inspecting instead of running
 
-Exact matches only; there is no fuzzy guessing. When Smith cannot resolve
-your words, the error tells you what it knows: unknown targets list the
-available ones, unknown namespaces list their projects, and a dead end
-suggests `smith list`.
+Three verbs share the run's machinery without executing anything:
+
+```sh
+smith show libs/auth           # the project's targets (banner + list)
+smith show libs/auth help      # the type's help document, rendered and paged
+smith show libs/auth test      # one target: rendered steps and vars used
+
+smith impact libs/auth         # what depends on auth, seed first
+smith impact libs/auth test    # run test over that downstream line
+
+smith context                  # the repo-level resolved environment
+smith context libs/auth        # one project's environment, annotated
+smith context libs/auth test   # one target's view
+```
 
 ## What a run looks like
 
 ```text
-$ smith shop-api build
-==> payments:build
+$ smith run apps shop-api build
+==> libs/payments:build
 $ uv build
 ...
-==> shop-api:build
+==> apps/shop-api:build
 $ uv build
 ...
 ```
@@ -76,16 +80,16 @@ Smith builds a plan before it runs anything:
 4. Run the steps of each node in order.
 
 Runs are serial and fail-fast: the first failing step stops the run and
-reports `<project>: <target>: sh: exited with status N`. Cycles
-(`dependency cycle: a:x -> b:y -> a:x`) and references to missing targets
-are hard errors before anything executes.
+reports `<ns>/<project>: <target>: sh: exited with status N`. Cycles
+(`dependency cycle: libs/a:x -> libs/b:y -> libs/a:x`) and references to
+missing targets are hard errors before anything executes.
 
 Each step runs with `sh -c`, with your terminal attached, in the project
 directory — or the repo root when the type's `working_dir` is `repo` (a
 manifest may override this per project).
 
-Namespace-wide, repo-wide, and service runs skip projects that lack the
-target and say so at the end:
+Namespace-wide and repo-wide runs skip projects that lack the target and
+say so at the end:
 
 ```text
 ran 3, skipped 1 (type has no 'lint' target)
@@ -98,12 +102,12 @@ that. `impact` answers the reverse question: "I changed this project — what
 cares?"
 
 ```sh
-smith oranges impact         # print transitive dependents, seed first
-smith oranges impact test    # run test over the whole downstream line
+smith impact libs/oranges          # print transitive dependents, seed first
+smith impact libs/oranges test     # run test over the whole downstream line
 ```
 
 The print form lists the seed plus everything that transitively depends on
-it, one name per line, dependency-first (the seed first, each dependent
+it, one ref per line, dependency-first (the seed first, each dependent
 after everything it depends on). It loads no types, so it works even in a
 repo with nothing installed.
 
@@ -113,28 +117,57 @@ pulled in by the usual closure, members without the target are skipped and
 reported:
 
 ```text
-ran 3, skipped 1 (type has no 'test' target) downstream of "oranges"
+ran 3, skipped 1 (type has no 'test' target) downstream of "libs/oranges"
 ```
 
 Everything a normal run gives you applies unchanged: the trust gate, the
 environment, fail-fast. If nothing downstream declares the target:
 
 ```text
-no project downstream of "oranges" declares target "test"
+no project downstream of "libs/oranges" declares target "test"
 ```
 
-`impact` is a reserved word in the target position, like `list` and `help`:
-a project's own target literally named `impact` is shadowed by
-`smith oranges impact` (same rule as `list`/`help`), and bare
-`smith libs impact` still runs an `impact` target across the namespace
-(TARGET WINS). `smith oranges impact help` runs a target literally named
-`help` — help for a target named `impact` is the one form the reservation
-costs you.
+`impact` is a verb, not a reserved word: a target literally named `impact`
+stays runnable via `smith run libs oranges impact`.
 
 This is verification, not release: the human decides what "safe" means —
-usually the dependent's `test`, sometimes `plan` — and a `release` flow, if
-one ever lands, composes as a convention (`impact release`) with no new
-machinery.
+usually the dependent's `test`, sometimes `plan` — and a release flow
+composes as a [workflow](concepts.md#workflows) with no new machinery.
+
+## Workflows: release choreography
+
+Workflows are the release layer — named, ordered sequences of
+cross-component target runs, living as `workflows/*.yml`:
+
+```yaml
+# workflows/release.yml
+version: 1
+name: release
+description: publish apples, then build and ship the fruit-basket image
+targets:
+  ship:
+    - libs/apples: [lint, test, publish]
+    - images/fruit-basket: [build, push, copy]
+```
+
+```sh
+smith run workflow release ship --env prod
+```
+
+Each step is one project mapped to its targets, applied top to bottom;
+every addressed (project, target) gets its ordinary closure — deduped,
+graph-ordered, env-resolved, trust-gated. A step naming a target the
+project does not declare is a hard error: workflow entries are explicit,
+so nothing is silently skipped.
+
+The dividing rule: **`depends_on` is for inputs that are always true;
+workflows are for sequences that are only true when releasing.** A publish
+step in `depends_on` would publish on every local build — it belongs in a
+workflow.
+
+This is what CI calls: the pipeline is one line
+(`smith run workflow release ship --env prod`), versioned with the repo,
+and runnable from your laptop.
 
 ## Trust: vetting what runs
 
@@ -143,20 +176,20 @@ your machine — so running is gated on trust. Installed types are untrusted
 by default:
 
 ```text
-$ smith shop-api build
+$ smith run apps shop-api build
 smith: refusing to run: 1 type(s) not trusted:
   python/astral/lib@1  (untrusted — installed from registry "types" via github)
-inspect: smith <ns> <name> help   trust: smith trust <ref>   (or smith trust --all)
+inspect: smith show <ns>/<name> help   trust: smith trust <ref>   (or smith trust --all)
 ```
 
 The gate runs before anything executes and covers every run form — one
-project, a namespace, the whole repo, attachments, services, and
+project, a namespace, the whole repo, attachments, workflows, and
 dependency projects pulled in through the closure. Inspect what installed,
 vet it, then trust it:
 
 ```sh
-smith types python/astral/lib@1   # exactly what would run
-smith trust python/astral/lib@1   # the "I vetted this code" act
+smith types python/astral/lib@1        # exactly what would run
+smith trust python/astral/lib@1        # the "I vetted this code" act
 ```
 
 Trusting records the ingot's hash, your username, and a timestamp in a
@@ -170,8 +203,8 @@ automatically at install time; remote git sources are never auto-trusted.
 `SMITH_AUTO_TRUST=1` bypasses the gate — the CI escape hatch, set it in the
 workflow environment rather than a shell profile. Inspection never blocks
 on trust: `smith trust` lists statuses, `smith types` annotates them,
-`smith doctor` reports them as findings, and `tree` / `list` / `help` /
-`--context` stay usable on an untrusted repo — looking is part of deciding.
+`smith doctor` reports them as findings, and `tree` / `list` / `show` /
+`context` stay usable on an untrusted repo — looking is part of deciding.
 
 ## Passing arguments: `--`
 
@@ -179,7 +212,7 @@ Everything after a standalone `--` is captured verbatim and handed to the
 steps as one shell-quoted string, `$SMITH_CLI_ARGS`:
 
 ```sh
-smith payments test -- -k refunds -x
+smith run libs payments test -- -k refunds -x
 ```
 
 Inside a step, `$SMITH_CLI_ARGS` expands to `-k refunds -x`. The value is
@@ -192,16 +225,16 @@ underlying tool without adding parameters to the type.
 
 - `--env <name>` — select an [environment](environments.md). Overrides
   `$SMITH_ENV` and the repo default.
-- `--context` — do not run; print the resolved environment for the
-  addressed project or target instead. Shares the run's rules and errors.
 - `--parallel N` — accepted for future use; today Smith warns and runs
   serially.
+- `--force` / `-f` — bypass the dirty cache; every target runs.
+- `--silent` — suppress the `$ command` echo of each step.
 
 ## Help without leaving the terminal
 
 ```sh
-smith payments help        # the type: variables with your values, env, docs
-smith payments test help   # one target: rendered steps, vars used, docs
+smith show libs/payments help     # the type: variables with your values, env, docs
+smith show libs/payments test     # one target: rendered steps, vars used, docs
 ```
 
 Help output is markdown. Smith renders it with `glow` when `glow` is on

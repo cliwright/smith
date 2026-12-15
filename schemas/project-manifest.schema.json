@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://smith.cliwright.dev/schemas/project-manifest.v1.json",
   "title": "Smith Project Manifest",
-  "description": "Per-project manifest (smith.yml). Declares what a project is, never how it is built. Project names must be unique across the repository (enforced by smith during discovery, not expressible here).",
+  "description": "Per-project manifest (smith.yml). Declares what a project is, never how it is built. Project names must be unique within their namespace — the canonical reference is <namespace>/<name> (enforced by smith during discovery, not expressible here).",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "name", "type"],
@@ -13,13 +13,13 @@
       "const": 1
     },
     "name": {
-      "description": "Project name. Canonical dependency identifier; must be unique across the repo.",
+      "description": "Project name. Combined with the namespace (the first segment of its directory path) it forms the canonical dependency identifier <namespace>/<name>; must be unique within the namespace.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$",
       "minLength": 1
     },
     "description": {
-      "description": "One-line purpose statement for the project — what it is, so list views and agents can say why it exists without reading the type. Shown by smith <name> --description.",
+      "description": "One-line purpose statement for the project — what it is, so list views and agents can say why it exists without reading the type. Shown by smith show <ns>/<name>.",
       "type": "string",
       "minLength": 1
     },
@@ -44,14 +44,14 @@
       ]
     },
     "depends_on": {
-      "description": "Dependencies on other projects by name, or on repo attachments by alias. Sugar form: a bare string means dep's 'build' before this project's 'build'. Explicit form: run 'targets' on the dependency before 'before' targets on this project, naming either a project or a repo attachment (repo key, a repo_targets alias). Both default to [build]. Referenced names, aliases, and duplicate deps are validated by smith.",
+      "description": "Dependencies on other projects by namespaced reference (<namespace>/<name>), or on repo attachments by alias. Sugar form: a bare string means dep's 'build' before this project's 'build'. Explicit form: run 'targets' on the dependency before 'before' targets on this project, naming either a project or a repo attachment (repo key, a repo_targets alias). Both default to [build]. Referenced names, aliases, and duplicate deps are validated by smith.",
       "type": "array",
       "items": {
         "oneOf": [
           {
-            "description": "Sugar form.",
+            "description": "Sugar form. Bare names are schema-legal but rejected by smith with a migration hint — dependencies must be namespaced.",
             "type": "string",
-            "pattern": "^[a-z][a-z0-9-]*$"
+            "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)?$"
           },
           {
             "description": "Explicit form, project dependency.",
@@ -61,7 +61,7 @@
             "properties": {
               "project": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9-]*$"
+                "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)?$"
               },
               "targets": {
                 "type": "array",

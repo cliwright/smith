@@ -39,10 +39,19 @@ var skipDirs = map[string]bool{
 }
 
 // Project is one discovered project: its directory relative to the repo root
-// (slash-separated) and its parsed manifest.
+// (slash-separated), its namespace (the first path segment of Dir), and its
+// parsed manifest.
 type Project struct {
-	Dir      string
-	Manifest *manifest.Manifest
+	Dir       string
+	Namespace string
+	Manifest  *manifest.Manifest
+}
+
+// Ref is the project's canonical address: <namespace>/<name> — unique
+// across the repo (names are unique per namespace) and matching the CLI's
+// addressing (smith run libs auth test) and manifests' depends_on entries.
+func (p Project) Ref() string {
+	return p.Namespace + "/" + p.Manifest.Name
 }
 
 // FindRepoRoot walks up from startDir to the nearest ancestor containing
@@ -69,11 +78,12 @@ func FindRepoRoot(startDir string) (string, error) {
 
 // FindProjects discovers every project under the repo's declared
 // workspace.project_roots, in deterministic (sorted) order. A root that does
-// not exist on disk is skipped silently. Duplicate project names across the
-// repo are an error naming both directories.
+// not exist on disk is skipped silently. Project names must be unique within
+// their namespace: duplicate <namespace>/<name> refs are an error naming
+// both directories.
 func FindProjects(repoRoot string, cfg *config.RepoConfig) ([]Project, error) {
 	var projects []Project
-	seen := map[string]string{} // project name -> relative dir
+	seen := map[string]string{} // project ref -> relative dir
 
 	roots := make([]string, 0, len(cfg.Workspace.ProjectRoots))
 	for _, entry := range cfg.Workspace.ProjectRoots {
@@ -119,11 +129,12 @@ func FindProjects(repoRoot string, cfg *config.RepoConfig) ([]Project, error) {
 				return fmt.Errorf("relativizing %s: %w", path, err)
 			}
 			rel = filepath.ToSlash(rel)
-			if prev, dup := seen[m.Name]; dup {
-				return fmt.Errorf("duplicate project name %q: %s and %s", m.Name, prev, rel)
+			p := Project{Dir: rel, Namespace: strings.Split(rel, "/")[0], Manifest: m}
+			if prev, dup := seen[p.Ref()]; dup {
+				return fmt.Errorf("duplicate project %q: %s and %s (names must be unique within a namespace)", p.Ref(), prev, rel)
 			}
-			seen[m.Name] = rel
-			projects = append(projects, Project{Dir: rel, Manifest: m})
+			seen[p.Ref()] = rel
+			projects = append(projects, p)
 			return nil
 		})
 		if err != nil {
@@ -139,26 +150,27 @@ func FindProjects(repoRoot string, cfg *config.RepoConfig) ([]Project, error) {
 }
 
 // validateDependencies checks every project's depends_on entries: project
-// references must match a discovered project, repo references must match a
-// repo_targets alias, no self-dependencies, and no dependency cycles — the
-// repo's graph is acyclic by load, so every command (and the impact query's
-// reverse traversal) can rely on it. Repo attachments are dependency LEAVES
-// (their synthetic manifests declare no depends_on), so they resolve but
-// never participate in the cycle graph. projects must be sorted so the
-// first error reported is deterministic.
+// references must be namespaced refs (<namespace>/<name>) matching a
+// discovered project, repo references must match a repo_targets alias, no
+// self-dependencies, and no dependency cycles — the repo's graph is acyclic
+// by load, so every command (and the impact query's reverse traversal) can
+// rely on it. Repo attachments are dependency LEAVES (their synthetic
+// manifests declare no depends_on), so they resolve but never participate
+// in the cycle graph. projects must be sorted so the first error reported
+// is deterministic.
 func validateDependencies(projects []Project, cfg *config.RepoConfig) error {
-	names := make(map[string]bool, len(projects))
+	refs := make(map[string]bool, len(projects))
 	for _, p := range projects {
-		names[p.Manifest.Name] = true
+		refs[p.Ref()] = true
 	}
-	// deps is the project-level graph for the cycle check: project -> the
-	// projects it depends on, deduped and sorted so the reported cycle is
+	// deps is the project-level graph for the cycle check: project ref -> the
+	// refs it depends on, deduped and sorted so the reported cycle is
 	// deterministic.
 	deps := make(map[string][]string, len(projects))
 	paths := make(map[string]string, len(projects))
 	for _, p := range projects {
 		manifestPath := filepath.ToSlash(filepath.Join(p.Dir, "smith.yml"))
-		paths[p.Manifest.Name] = manifestPath
+		paths[p.Ref()] = manifestPath
 		var list []string
 		seen := map[string]bool{}
 		for _, dep := range p.Manifest.DependsOn {
@@ -168,10 +180,13 @@ func validateDependencies(projects []Project, cfg *config.RepoConfig) error {
 				}
 				continue
 			}
-			if dep.Project == p.Manifest.Name {
-				return fmt.Errorf("%s: project %q must not depend on itself", manifestPath, p.Manifest.Name)
+			if !strings.Contains(dep.Project, "/") {
+				return fmt.Errorf("%s: dependency %q must be a namespaced project reference (<namespace>/<name>, e.g. \"libs/auth\")", manifestPath, dep.Project)
 			}
-			if !names[dep.Project] {
+			if dep.Project == p.Ref() {
+				return fmt.Errorf("%s: project %q must not depend on itself", manifestPath, p.Ref())
+			}
+			if !refs[dep.Project] {
 				return fmt.Errorf("%s: dependency %q does not match any project in this repository", manifestPath, dep.Project)
 			}
 			if !seen[dep.Project] {
@@ -180,7 +195,7 @@ func validateDependencies(projects []Project, cfg *config.RepoConfig) error {
 			}
 		}
 		sort.Strings(list)
-		deps[p.Manifest.Name] = list
+		deps[p.Ref()] = list
 	}
 	if owner, cycle := findDependencyCycle(projects, deps); owner != "" {
 		return fmt.Errorf("%s: dependency cycle: %s", paths[owner], strings.Join(cycle, " -> "))
@@ -230,8 +245,8 @@ func findDependencyCycle(projects []Project, deps map[string][]string) (owner st
 		return false
 	}
 	for _, p := range projects {
-		if color[p.Manifest.Name] == white {
-			if visit(p.Manifest.Name) {
+		if color[p.Ref()] == white {
+			if visit(p.Ref()) {
 				return owner, cycle
 			}
 		}

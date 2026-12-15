@@ -82,7 +82,7 @@ Field by field:
 \* `params` is optional as a field, but every declared parameter must carry
 a `default`.
 
-A target's `description` shows up in `smith <name> list` as
+A target's `description` shows up in `smith show <ns>/<name>` as
 `test -- Run the unit tests`, so keep it short and useful.
 
 A target's `inputs` declares the files the target reads — glob patterns
@@ -142,6 +142,6 @@ A type directory may ship more than the JSON file:
   `{{.SMITH_TYPE_DIR}}/scripts/publish.sh`. Smith packs them into the
   artifact, so they travel with the type.
 - `help/project.md`, `help/<target>.md` — markdown appended to the
-  generated help for `smith <name> help` and
-  `smith <name> <target> help`. Ship them; your users read help in the
-  terminal, not in a wiki.
+  generated help for `smith show <ns>/<name> help` and
+  `smith show <ns>/<name> <target>`. Ship them; your users read help in
+  the terminal, not in a wiki.
