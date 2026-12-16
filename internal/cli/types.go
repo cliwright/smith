@@ -23,6 +23,7 @@ import (
 	"github.com/cliwright/smith/internal/lock"
 	"github.com/cliwright/smith/internal/projecttype"
 	syncpkg "github.com/cliwright/smith/internal/sync"
+	"github.com/cliwright/smith/internal/term"
 	"github.com/cliwright/smith/internal/trust"
 	"github.com/cliwright/smith/internal/typeref"
 )
@@ -82,6 +83,7 @@ func runTypes(cmd *cobra.Command, args []string) error {
 		return runTypesRemote(cmd, args)
 	}
 	out := stdout(cmd)
+	style := term.For(out)
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -131,16 +133,29 @@ func runTypes(cmd *cobra.Command, args []string) error {
 		}
 		return status.String()
 	}
+	// Status colors match the doctor table's language: good is green,
+	// absent/neutral is dim, anything drifted is red.
+	statusColor := func(s string) string {
+		switch s {
+		case "pinned", "trusted":
+			return style.Green(s)
+		case "not pinned", "untrusted":
+			return style.Dim(s)
+		default: // hash mismatch, no ingot, stale, unverifiable
+			return style.Red(s)
+		}
+	}
 	annotation := func(it installedType) string {
-		return "  [" + status(it) + ", " + trustStatus(it) + "]"
+		return "[" + statusColor(status(it)) + ", " + statusColor(trustStatus(it)) + "]"
 	}
 	if trust.Bypassed() {
 		fmt.Fprintln(out, "SMITH_AUTO_TRUST=1 — trust model bypassed")
 	}
 
 	if len(args) == 0 {
+		width := refWidth(installed)
 		for _, it := range installed {
-			fmt.Fprintf(out, "%s  %s%s\n", it.ref, it.pt.Description, annotation(it))
+			fmt.Fprintf(out, "%s  %s  %s\n", style.Header(pad(it.ref.String(), width)), it.pt.Description, annotation(it))
 		}
 		return nil
 	}
@@ -248,7 +263,7 @@ func showTypeVersions(out io.Writer, installed []installedType, name string, sta
 		return fmt.Errorf("type %q is not installed (installed: %s)", name, strings.Join(installedNames(installed), ", "))
 	}
 	for _, it := range versions {
-		fmt.Fprintf(out, "%d  %s%s\n", it.ref.Version, it.pt.Description, status(it))
+		fmt.Fprintf(out, "%d  %s  %s\n", it.ref.Version, it.pt.Description, status(it))
 	}
 	return nil
 }
@@ -401,7 +416,7 @@ func runTypesRemote(cmd *cobra.Command, args []string) error {
 			}
 			offered = entries0
 		default:
-			fmt.Fprintf(out, "note: registry %q is a git source and has no catalog — only index and path registries can be listed\n", b.name)
+			fmt.Fprintln(out, term.For(out).Dim(fmt.Sprintf("note: registry %q is a git source and has no catalog — only index and path registries can be listed", b.name)))
 			continue
 		}
 		for _, e := range offered {
@@ -420,15 +435,24 @@ func runTypesRemote(cmd *cobra.Command, args []string) error {
 		return entries[i].ref.Version < entries[j].ref.Version
 	})
 
+	style := term.For(out)
+	width := 0
+	for _, e := range entries {
+		if n := len(e.ref.String()); n > width {
+			width = n
+		}
+	}
 	shown := 0
 	for _, e := range entries {
 		if nameFilter != "" && e.ref.Name != nameFilter {
 			continue
 		}
+		ref := style.Header(pad(e.ref.String(), width))
+		registry := style.Dim("[" + e.registry + "]")
 		if e.desc == "" {
-			fmt.Fprintf(out, "%s  [%s]\n", e.ref, e.registry)
+			fmt.Fprintf(out, "%s  %s\n", ref, registry)
 		} else {
-			fmt.Fprintf(out, "%s  %s  [%s]\n", e.ref, e.desc, e.registry)
+			fmt.Fprintf(out, "%s  %s  %s\n", ref, e.desc, registry)
 		}
 		shown++
 	}
@@ -439,6 +463,26 @@ func runTypesRemote(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(out, "no types offered by the configured registries")
 	}
 	return nil
+}
+
+// refWidth is the display width of the longest ref in an installed-type
+// listing, for column alignment.
+func refWidth(installed []installedType) int {
+	width := 0
+	for _, it := range installed {
+		if n := len(it.ref.String()); n > width {
+			width = n
+		}
+	}
+	return width
+}
+
+// pad right-pads s to width spaces (no-op when s is longer).
+func pad(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-len(s))
 }
 
 func installedNames(installed []installedType) []string {

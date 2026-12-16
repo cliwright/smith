@@ -426,7 +426,7 @@ func TestTypesRemoteIndex(t *testing.T) {
 		t.Fatalf("types --remote: %v\noutput:\n%s", err, out)
 	}
 	// Sorted by name; the catalog carries the description.
-	want := `go/std/tool@2  test type  [cliwright]
+	want := `go/std/tool@2        test type  [cliwright]
 python/astral/lib@1  test type  [cliwright]
 `
 	if out != want {
