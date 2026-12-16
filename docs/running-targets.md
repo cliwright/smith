@@ -65,8 +65,8 @@ smith impact libs/auth         # what depends on auth, seed first
 smith impact libs/auth test    # run test over that downstream line
 
 smith context                  # the repo-level resolved environment
-smith context libs/auth        # one project's environment, annotated
-smith context libs/auth test   # one target's view
+smith context libs auth        # one project's environment, annotated
+smith context repo schemas     # an attachment's view
 ```
 
 ## What a run looks like

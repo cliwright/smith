@@ -28,7 +28,7 @@ changes bump the minor version until 1.0, then the major.
   [<name>]]` walks namespaces → projects → targets; `smith help [<ns>
   [<name> [<target>]]]` walks root → namespace (`.smith/help/<ns>.md`) →
   project (new `help:` key in smith.yml) → target. `smith impact
-  <ns>/<name> [target]` and `smith context [<ns>/<name> [<target>]]`
+  <ns>/<name> [target]` and `smith context [<ns> [<name>]]`
   replace the positional forms and the `--description`/`--context` flags
 - Run headers, `list --projects`, `list --all`, and `tree --show-deps`
   print namespaced refs; steps gain `SMITH_NAMESPACE` (`SMITH_PROJECT`

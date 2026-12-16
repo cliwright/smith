@@ -219,7 +219,7 @@ func TestInspectionCommandsWorkUntrusted(t *testing.T) {
 	if out, err := run(t, "help", "libs", "demo", "build"); err != nil || out == "" {
 		t.Errorf("target help: err = %v, out = %q", err, out)
 	}
-	if out, err := run(t, "context", "libs/demo", "build"); err != nil || out == "" {
+	if out, err := run(t, "context", "libs", "demo"); err != nil || out == "" {
 		t.Errorf("--context: err = %v, out = %q", err, out)
 	}
 	if out, err := run(t, "types"); err != nil || !strings.Contains(out, "untrusted") {

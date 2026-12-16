@@ -118,9 +118,8 @@ before half your projects have built.
 anything:
 
 ```sh
-smith context                        # repo level
-smith context libs/payments          # one project
-smith context libs/payments test     # one target
+smith context                    # repo level
+smith context libs payments      # one project
 ```
 
 Output is sorted `KEY=VALUE` lines, each annotated with the layer that

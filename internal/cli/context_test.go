@@ -52,7 +52,7 @@ func TestContextProjectView(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "context", "libs/alpha")
+	out, err := run(t, "context", "libs", "alpha")
 	if err != nil {
 		t.Fatalf("context libs/alpha: %v\n%s", err, out)
 	}
@@ -100,21 +100,15 @@ func TestContextProjectView(t *testing.T) {
 	}
 }
 
-func TestContextProjectWithTarget(t *testing.T) {
+// A namespace alone is not a context scope — the error names the grammar.
+func TestContextNamespaceAloneIsAnError(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "context", "libs/alpha", "build")
-	if err != nil {
-		t.Fatalf("context libs/alpha build: %v", err)
-	}
-	if !strings.Contains(out, "SMITH_TARGET=build") {
-		t.Errorf("SMITH_TARGET not concrete:\n%s", out)
-	}
-
-	if _, err := run(t, "context", "libs/alpha", "nope"); err == nil ||
-		!strings.Contains(err.Error(), `has no target "nope"`) {
-		t.Errorf("unknown target error = %v, want has-no-target naming targets", err)
+	_, err := run(t, "context", "libs")
+	if err == nil || !strings.Contains(err.Error(), `"libs" is a namespace`) ||
+		!strings.Contains(err.Error(), `smith context libs <project>`) {
+		t.Fatalf("error = %v, want the namespace arity hint", err)
 	}
 }
 
@@ -153,13 +147,13 @@ func TestContextErrorParityWithRuns(t *testing.T) {
 
 	// --env test has no overlay at either level: a project view fails with
 	// the same error a run gives, before anything executes.
-	if _, err := run(t, "--env", "test", "context", "libs/alpha"); err == nil ||
+	if _, err := run(t, "--env", "test", "context", "libs", "alpha"); err == nil ||
 		!strings.Contains(err.Error(), "dotenv/.test.env") {
 		t.Errorf("project view error = %v, want the no-overlay error a run gives", err)
 	}
 	// With the default env, the repo-level overlay satisfies the policy even
 	// for a project that opted out of project-level dotenv.
-	if _, err := run(t, "context", "libs/beta"); err != nil {
+	if _, err := run(t, "context", "libs", "beta"); err != nil {
 		t.Errorf("beta context: %v", err)
 	}
 	// Invalid selector is rejected the same way.
@@ -168,12 +162,12 @@ func TestContextErrorParityWithRuns(t *testing.T) {
 	}
 }
 
-func TestContextUnknownRef(t *testing.T) {
+func TestContextUnknownProject(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	if _, err := run(t, "context", "libs/nosuch"); err == nil ||
-		!strings.Contains(err.Error(), `unknown project "libs/nosuch"`) {
+	if _, err := run(t, "context", "libs", "nosuch"); err == nil ||
+		!strings.Contains(err.Error(), `unknown project "nosuch" in namespace "libs"`) {
 		t.Errorf("error = %v, want the unknown-project error", err)
 	}
 }
@@ -191,7 +185,7 @@ func TestContextSameNameTwoNamespaces(t *testing.T) {
 	})
 	t.Chdir(repo)
 
-	out, err := run(t, "context", "services/dup")
+	out, err := run(t, "context", "services", "dup")
 	if err != nil {
 		t.Fatalf("context services/dup: %v", err)
 	}

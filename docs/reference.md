@@ -73,7 +73,7 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 | `smith help <ns> <name> <target>` | Target help: rendered steps, vars used, plus the type's `help/<target>.md`. |
 | `smith impact <ns>/<name>` | Print the project's transitive dependents, one ref per line, dependency-first (seed first). Pure graph inspection — works with nothing installed. |
 | `smith impact <ns>/<name> <target>` | Run `<target>` over the downstream closure as one plan: seed first, closure members without the target skipped and reported (`ran 3, skipped 1 … downstream of "libs/oranges"`); the trust gate and fail-fast apply. |
-| `smith context` · `smith context <ns>/<name> [<target>]` | Print the resolved environment for the repo or one project/target instead of running. |
+| `smith context` · `smith context <ns> <name>` · `smith context repo <alias>` | Print the resolved environment for the repo or one project/attachment instead of running. |
 
 ## Global flags
 

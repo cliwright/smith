@@ -209,7 +209,7 @@ func TestCliArgsContextRow(t *testing.T) {
 	repo := contextFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "context", "libs/alpha", "--", "--dry-run")
+	out, err := run(t, "context", "libs", "alpha", "--", "--dry-run")
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}

@@ -331,28 +331,27 @@ func TestNsIncludeManifestDependsOn(t *testing.T) {
 	}
 }
 
-// The --context per-target view of a namespaced target shows the include's
-// scope: its params, its environment layers, none of the main type's.
+// The context project view shows the MAIN scope: the main type's params
+// and environment layers, none of the include's.
 func TestNsIncludeContextView(t *testing.T) {
 	repo := includeFixture(t)
 	t.Chdir(repo)
 
-	out, err := run(t, "context", "libs/alpha", "changelog.build")
+	out, err := run(t, "context", "libs", "alpha")
 	if err != nil {
-		t.Fatalf("--context: %v\noutput:\n%s", err, out)
+		t.Fatalf("context: %v\noutput:\n%s", err, out)
 	}
 	for _, want := range []string{
-		"CLIFF_ONLY=cliff",
-		"SHARED=from-include",
-		"CLIFF_TAG=v1.2.3",
-		"SMITH_TARGET=changelog.build",
+		"MAIN_ONLY=main",
+		"SHARED=from-main",
+		"SMITH_TARGET=<per target>",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("context view missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "MAIN_ONLY") {
-		t.Errorf("main-type environment leaked into the include's context view:\n%s", out)
+	if strings.Contains(out, "CLIFF_ONLY") || strings.Contains(out, "CLIFF_TAG") {
+		t.Errorf("include environment leaked into the main context view:\n%s", out)
 	}
 }
 
