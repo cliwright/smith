@@ -175,6 +175,10 @@ func TestHelpHelpPipesThroughGlowAndPager(t *testing.T) {
 	glow := writeFakeTool(t, "glow", "tee \"$GLOW_LOG\"\necho GLOW-MARKER >> \"$GLOW_LOG\"\n")
 	pager := writeFakeTool(t, "pager", "cat >> \"$PAGER_LOG\"\n")
 	useFakeLookPath(t, map[string]string{"glow": glow})
+	// Hermetic regardless of the host shell: empty SMITH_MD_PAGER forces
+	// the default glow resolution (via lookPath); the pager is the fake.
+	t.Setenv("SMITH_MD_PAGER", "")
+	t.Setenv("PAGER", "")
 	t.Setenv("SMITH_PAGER", pager)
 
 	out, err := run(t, "help", "libs", "alpha")
@@ -211,6 +215,7 @@ func TestHelpHelpUsesSmithPagerOverride(t *testing.T) {
 	t.Setenv("PAGER_LOG", pagerLog)
 	pager := writeFakeTool(t, "pager", "cat >> \"$PAGER_LOG\"\n")
 	useFakeLookPath(t, nil) // no glow, no less/more
+	t.Setenv("SMITH_MD_PAGER", "")
 	t.Setenv("SMITH_PAGER", pager)
 
 	out, err := run(t, "help", "libs", "alpha", "show")
