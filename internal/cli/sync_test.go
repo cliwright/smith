@@ -1276,24 +1276,41 @@ func newFakeIndexRegistry(t *testing.T, artifacts map[string][]byte) *fakeIndexR
 }
 
 // indexJSON renders the index document with absolute artifact URLs (only
-// known after the server started).
+// known after the server started), grouping every published version under
+// its type.
 func (f *fakeIndexRegistry) indexJSON() string {
+	versions := map[string]map[string][]byte{}
+	var names []string
+	for ref, content := range f.artifacts {
+		name, ver, _ := strings.Cut(ref, "@")
+		if _, ok := versions[name]; !ok {
+			names = append(names, name)
+			versions[name] = map[string][]byte{}
+		}
+		versions[name][ver] = content
+	}
+	slices.Sort(names)
 	var b strings.Builder
 	b.WriteString(`{"version":1,"types":{`)
-	first := true
-	for ref, content := range f.artifacts {
-		if !first {
+	for i, name := range names {
+		if i > 0 {
 			b.WriteString(",")
 		}
-		first = false
-		name, ver, _ := strings.Cut(ref, "@")
-		sha := strings.TrimPrefix(ingot.Hash(content), "sha256:")
-		if f.corrupt {
-			sha = strings.Repeat("0", 64)
+		fmt.Fprintf(&b, "%q:{\"description\":\"test type\",\"versions\":{", name)
+		vfirst := true
+		for ver, content := range versions[name] {
+			if !vfirst {
+				b.WriteString(",")
+			}
+			vfirst = false
+			sha := strings.TrimPrefix(ingot.Hash(content), "sha256:")
+			if f.corrupt {
+				sha = strings.Repeat("0", 64)
+			}
+			url := fmt.Sprintf("%s/artifacts/%s@%s.ingot", f.server.URL, strings.ReplaceAll(name, "/", "-"), ver)
+			fmt.Fprintf(&b, "%q:{\"sha256\":%q,\"url\":%q}", ver, sha, url)
 		}
-		url := fmt.Sprintf("%s/artifacts/%s@%s.ingot", f.server.URL, strings.ReplaceAll(name, "/", "-"), ver)
-		fmt.Fprintf(&b, "%q:{\"description\":\"test type\",\"versions\":{%q:{\"sha256\":%q,\"url\":%q}}}",
-			name, ver, sha, url)
+		b.WriteString("}}")
 	}
 	b.WriteString("}}")
 	return b.String()

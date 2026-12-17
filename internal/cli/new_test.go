@@ -250,25 +250,31 @@ func TestNewOutsideRepo(t *testing.T) {
 	}
 }
 
-func TestNewNoTemplatesSource(t *testing.T) {
+// A type no registry holds produces the not-found error naming every
+// searched source — remote registries included.
+func TestNewNotFoundListsAllSources(t *testing.T) {
+	f := newFakeRegistries(t)
+	useFakeRegistries(t, f)
+	idx := newFakeIndexRegistry(t, nil)
 	repo := t.TempDir()
-	smithDir := filepath.Join(repo, ".smith")
-	if err := os.MkdirAll(smithDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	repoYML := "version: 1\nname: mock\n" +
-		"registries:\n" +
-		"  - name: cliwright\n" +
-		"    types: {git: https://github.com/cliwright/smith-project-types}\n" +
-		"workspace:\n  project_roots:\n    - libs\n"
-	if err := os.WriteFile(filepath.Join(smithDir, "repo.yml"), []byte(repoYML), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeSyncRepo(t, repo, []regEntry{
+		{"cliwright", "git: https://github.com/cliwright/smith-project-types"},
+		{"published", "index: " + idx.url()},
+	}, nil)
 	t.Chdir(repo)
 
 	_, err := run(t, "new", "python/std/lib")
-	if err == nil || !strings.Contains(err.Error(), "no registry with a local templates source") {
-		t.Fatalf("error = %v, want no-templates-source", err)
+	if err == nil {
+		t.Fatal("new succeeded, want the not-found error")
+	}
+	for _, want := range []string{
+		`no template "python/std/lib" found (searched:`,
+		"https://github.com/cliwright/smith-project-types",
+		idx.url(),
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
 	}
 }
 
@@ -656,6 +662,187 @@ func TestNewIngotWithoutTemplateFails(t *testing.T) {
 	_, err := run(t, "new", "python/std/lib", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
 	if err == nil || !strings.Contains(err.Error(), "has no template") {
 		t.Fatalf("error = %v, want no-template error", err)
+	}
+}
+
+// templateIngotForTest packs an ingot holding a minimal project-type.json
+// plus a renderable template skeleton (jig.json and the given files under
+// {{.PROJECT_NAME}}) — what a published type carries for smith new.
+func templateIngotForTest(t *testing.T, name string, version int, files map[string]string) []byte {
+	t.Helper()
+	all := map[string]string{
+		"project-type.json":                   fmt.Sprintf(`{"name": %q, "version": %d, "description": "x", "tools": ["uv"], "targets": {"build": ["uv build"]}}`, name, version),
+		"template/{{.PROJECT_NAME}}/jig.json": `{"version": 1, "variables": {"PROJECT_NAME": {"default": "my-project"}}}`,
+	}
+	for rel, content := range files {
+		all["template/{{.PROJECT_NAME}}/"+rel] = content
+	}
+	return packFilesForTest(t, all)
+}
+
+// An index registry's catalog resolves the default (highest published)
+// version and any pinned one; the ingot is verified against the catalog
+// hash before rendering.
+func TestNewFromIndexRegistry(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"go/std/tool@1": templateIngotForTest(t, "go/std/tool", 1, map[string]string{"VERSION.txt": "one"}),
+		"go/std/tool@2": templateIngotForTest(t, "go/std/tool", 2, map[string]string{"VERSION.txt": "two"}),
+	})
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}}, nil)
+	t.Chdir(repo)
+
+	out, err := run(t, "new", "go/std/tool", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "latest"}))
+	if err != nil {
+		t.Fatalf("new (latest): %v\noutput:\n%s", err, out)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "tools", "latest", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "two" {
+		t.Errorf("default render = %q, want the highest published version v2", data)
+	}
+	if !strings.Contains(out, `ingot go-std-tool@v2.ingot (registry "cliwright")`) {
+		t.Errorf("output missing the ingot source line:\n%s", out)
+	}
+
+	_, err = run(t, "new", "go/std/tool", "--version", "1",
+		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "pinned"}))
+	if err != nil {
+		t.Fatalf("new (--version 1): %v", err)
+	}
+	data, err = os.ReadFile(filepath.Join(repo, "tools", "pinned", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "one" {
+		t.Errorf("--version 1 render = %q, want the catalog's v1 content", data)
+	}
+}
+
+// The user's scenario: the local shelf holds only v1, the remote index
+// publishes v2 — --version 2 falls through the local registry and renders
+// from the index. Without --version the local (current) v1 still wins:
+// local path registries always resolve before remote ones.
+func TestNewFallsThroughLocalShelfToRemoteIndex(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"go/std/tool@2": templateIngotForTest(t, "go/std/tool", 2, map[string]string{"VERSION.txt": "remote-two"}),
+	})
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{
+		{"local", "path: types"},
+		{"cliwright", "index: " + f.url()},
+	}, nil)
+	writeSmeltedType(t, repo, "go/std/tool", 1, map[string]string{"VERSION.txt": "local-one"})
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "go/std/tool", "--version", "2",
+		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "from-remote"}))
+	if err != nil {
+		t.Fatalf("new (--version 2): %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "tools", "from-remote", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "remote-two" {
+		t.Errorf("--version 2 render = %q, want the remote index content", data)
+	}
+
+	out, err := run(t, "new", "go/std/tool", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "from-local"}))
+	if err != nil {
+		t.Fatalf("new (default): %v", err)
+	}
+	data, err = os.ReadFile(filepath.Join(repo, "tools", "from-local", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "local-one" {
+		t.Errorf("default render = %q, want the local registry to win", data)
+	}
+	_ = out
+}
+
+// A git registry resolves the default version from the published
+// project-type.json (main-is-truth); a pinned version fetches that shelf
+// artifact directly.
+func TestNewFromGitRegistry(t *testing.T) {
+	f := newFakeRegistries(t)
+	f.serveTypeFiles(t, "cliwright/types", "go/std/tool", 1, map[string]string{
+		"project-type.json":                      `{"name":"go/std/tool","version":1,"description":"x","tools":["go"],"targets":{"build":["go build ./..."]}}`,
+		"template/{{.PROJECT_NAME}}/jig.json":    `{"version": 1, "variables": {"PROJECT_NAME": {"default": "my-project"}}}`,
+		"template/{{.PROJECT_NAME}}/VERSION.txt": "one",
+	})
+	f.serveTypeFiles(t, "cliwright/types", "go/std/tool", 2, map[string]string{
+		"project-type.json":                      `{"name":"go/std/tool","version":2,"description":"x","tools":["go"],"targets":{"build":["go build ./..."]}}`,
+		"template/{{.PROJECT_NAME}}/jig.json":    `{"version": 1, "variables": {"PROJECT_NAME": {"default": "my-project"}}}`,
+		"template/{{.PROJECT_NAME}}/VERSION.txt": "two",
+	})
+	f.store["/cliwright/types/go/std/tool/project-type.json"] =
+		[]byte(`{"name":"go/std/tool","version":2,"description":"x","tools":["go"],"targets":{"build":["go build ./..."]}}`)
+	useFakeRegistries(t, f)
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "git: https://github.com/cliwright/types"}}, nil)
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "go/std/tool", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "latest"}))
+	if err != nil {
+		t.Fatalf("new (latest): %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "tools", "latest", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "two" {
+		t.Errorf("default render = %q, want the version project-type.json names (v2)", data)
+	}
+
+	_, err = run(t, "new", "go/std/tool", "--version", "1",
+		"--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "pinned"}))
+	if err != nil {
+		t.Fatalf("new (--version 1): %v", err)
+	}
+	data, err = os.ReadFile(filepath.Join(repo, "tools", "pinned", "VERSION.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "one" {
+		t.Errorf("--version 1 render = %q, want the shelf's v1 content", data)
+	}
+}
+
+// A remote ingot whose bytes do not hash to the catalog value is a hard
+// error, never a fall-through.
+func TestNewIndexHashMismatchFails(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"go/std/tool@1": templateIngotForTest(t, "go/std/tool", 1, map[string]string{"VERSION.txt": "one"}),
+	})
+	f.corrupt = true
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}}, nil)
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "go/std/tool", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
+	if err == nil || !strings.Contains(err.Error(), "index hash mismatch") {
+		t.Fatalf("error = %v, want index hash mismatch", err)
+	}
+}
+
+// A published ingot with no template/ tree is a hard error naming the type.
+func TestNewRemoteIngotWithoutTemplateFails(t *testing.T) {
+	f := newFakeIndexRegistry(t, map[string][]byte{
+		"go/std/tool@1": packFilesForTest(t, map[string]string{
+			"project-type.json": `{"name":"go/std/tool","version":1,"description":"x","tools":["go"],"targets":{"build":["go build ./..."]}}`,
+		}),
+	})
+	repo := t.TempDir()
+	writeSyncRepo(t, repo, []regEntry{{"cliwright", "index: " + f.url()}}, nil)
+	t.Chdir(repo)
+
+	_, err := run(t, "new", "go/std/tool", "--vars-file", writeVars(t, map[string]string{"PROJECT_NAME": "widget"}))
+	if err == nil || !strings.Contains(err.Error(), "has no template") {
+		t.Fatalf("error = %v, want the no-template error", err)
 	}
 }
 

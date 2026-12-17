@@ -36,6 +36,13 @@ changes bump the minor version until 1.0, then the major.
 
 ### Added
 
+- `smith new` renders from remote registries: an index registry resolves
+  the version in its catalog (`--version 0`, the default, selects the
+  highest published) and verifies the ingot against the catalog hash; a
+  git registry reads the current version from the published
+  `project-type.json` and verifies the ingot against its `.sha256`
+  sidecar. Local path registries still resolve first, so an in-progress
+  local type is never shadowed by the published one
 - `smith types --remote [<name>]` lists the types the configured registries
   offer — `name@version`, description, and the registry that would serve
   it — for index and path registries; git registries have no catalog and

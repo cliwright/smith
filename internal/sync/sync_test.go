@@ -96,6 +96,52 @@ func mustRef(t *testing.T, s string) typeref.TypeRef {
 	return ref
 }
 
+func TestFetchProjectTypeVersion(t *testing.T) {
+	t.Run("happy path", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/go/std/tool/project-type.json", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"name":"go/std/tool","version":2}`)
+		})
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+
+		n, err := FetchProjectTypeVersion(context.Background(), server.Client(), server.URL, "go/std/tool")
+		if err != nil {
+			t.Fatalf("FetchProjectTypeVersion: %v", err)
+		}
+		if n != 2 {
+			t.Errorf("version = %d, want 2", n)
+		}
+	})
+
+	t.Run("missing is ErrNotFound", func(t *testing.T) {
+		server := httptest.NewServer(http.NewServeMux())
+		t.Cleanup(server.Close)
+
+		_, err := FetchProjectTypeVersion(context.Background(), server.Client(), server.URL, "go/std/tool")
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("error = %v, want ErrNotFound wrap", err)
+		}
+	})
+
+	t.Run("malformed JSON is a hard error", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/go/std/tool/project-type.json", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{not json`)
+		})
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+
+		_, err := FetchProjectTypeVersion(context.Background(), server.Client(), server.URL, "go/std/tool")
+		if err == nil || !strings.Contains(err.Error(), "malformed") {
+			t.Fatalf("error = %v, want malformed", err)
+		}
+		if errors.Is(err, ErrNotFound) {
+			t.Fatal("malformed JSON must not read as a miss")
+		}
+	})
+}
+
 func TestFetch(t *testing.T) {
 	const content = `{"name":"python/astral/lib","version":1,"description":"x","tools":["python"],"targets":{"build":["true"]}}`
 	ingotBytes := packForTest(t, map[string]string{"project-type.json": content})

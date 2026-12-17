@@ -61,8 +61,10 @@ hatch for developing templates (and for bootstrapping type templates
 themselves) before they ship in ingots. `templates.git` sources no longer
 exist — remote registries have no templates section at all.
 
-`smith new` walks registries in priority order; within one registry the
-template comes from the first of these that exists:
+`smith new` walks local path registries first (an in-progress local type
+must never be shadowed by the published one), then remote ones (index,
+git) in declared order. Within a local registry the template comes from
+the first of these that exists:
 
 1. **`templates.path`** — the local authoring override.
 2. **The smelted ingot** under `types.path` — fetched, verified against
@@ -71,10 +73,17 @@ template comes from the first of these that exists:
 3. **The unsmelted source `template/`** directory under `types.path`, so
    the type-authoring loop works before the first smelt.
 
+A remote registry renders from the published ingot, fetched and verified
+exactly the way `smith sync` fetches types: an **index registry** resolves
+the version in its catalog (the default `--version 0` selects the highest
+published) and verifies the artifact against the catalog hash; a **git
+registry** reads the current version from the published
+`project-type.json` (main-is-truth) and verifies the ingot against its
+`.sha256` sidecar.
+
 A registry that provides none of these does not end the search; the
-not-found error lists every directory that was tried. Remote registries
-cannot provide templates yet (the read API does not exist). Note the
-ingot wins over the source tree: if you edit a packaged template, re-run
+not-found error lists every source that was tried. Note the ingot wins
+over the source tree: if you edit a packaged template, re-run
 `smith smelt` or your edits are ignored.
 
 ## The contract for template authors

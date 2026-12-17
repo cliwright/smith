@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -39,14 +43,20 @@ func newNewCmd() *cobra.Command {
 		Long: `Scaffold a new project from a jig template.
 
 Renders the template <language>/<flavor>/<kind> with jig, walking the
-registries in .smith/repo.yml in priority order. Per registry the template
-comes from: a local templates.path (the authoring override), else the
-smelted ingot under types.path — verified against its checked-in .sha256
-sidecar and unpacked to a temp dir — else an unsmelted source template/
-dir, so the authoring loop works before the first smelt. Remote registries
-cannot provide templates yet. The result lands under the root that kind
-maps to (lib→libs, tool→tools, service→services, image→images, infra→infra,
-type→types).
+registries in .smith/repo.yml: local path registries first (an in-progress
+local type must never be shadowed by the published one), then remote ones
+(index, git) in declared order. A local registry's template comes from its
+templates.path (the authoring override), else the smelted ingot under
+types.path — verified against its checked-in .sha256 sidecar and unpacked
+to a temp dir — else an unsmelted source template/ dir, so the authoring
+loop works before the first smelt. A remote registry's template comes from
+the published ingot: an index registry resolves the version in its catalog
+(--version 0, the default, selects the highest published) and verifies the
+artifact against the catalog hash; a git registry reads the current version
+from the published project-type.json (main-is-truth) and verifies the
+ingot against its .sha256 sidecar. The result lands under the root that
+kind maps to (lib→libs, tool→tools, service→services, image→images,
+infra→infra, type→types).
 
 The template itself ships the project's smith.yml; smith does not generate
 one. Variables are prompted for interactively unless --vars-file is given;
@@ -109,7 +119,8 @@ func runNew(cmd *cobra.Command, arg string) error {
 		return err
 	}
 
-	src, err := resolveTemplateSource(cfg, repoRoot, arg, version)
+	client := &http.Client{Timeout: 30 * time.Second}
+	src, err := resolveTemplateSource(cmd.Context(), client, cfg, repoRoot, arg, version)
 	if err != nil {
 		return err
 	}
@@ -186,15 +197,20 @@ type templateSource struct {
 }
 
 // resolveTemplateSource finds the template for <language>/<flavor>/<kind>
-// by walking the registries in priority order. Per registry a local
-// templates.path (the authoring override) wins; otherwise a smelted ingot
-// under types.path is fetched, sidecar-verified, and unpacked to a temp
-// dir; an unsmelted source template/ dir is the last resort, so the
-// type-authoring loop works before the first smelt. Remote registries
-// cannot provide templates yet (the read API does not exist).
-func resolveTemplateSource(cfg *config.RepoConfig, repoRoot, name string, version int) (*templateSource, error) {
+// by walking the registries in resolution order: local path registries
+// first (an in-progress local type must never be shadowed by the published
+// one), then remote ones (index, git) in declared order. A local
+// templates.path (the authoring override) wins within its registry;
+// otherwise the template comes out of the fetched ingot — sidecar-verified
+// for path and git sources, index-hash-verified for index sources — and an
+// unsmelted source template/ dir is the local last resort, so the
+// type-authoring loop works before the first smelt.
+func resolveTemplateSource(ctx context.Context, client *http.Client, cfg *config.RepoConfig, repoRoot, name string, version int) (*templateSource, error) {
 	var searched []string
 	for _, reg := range cfg.Registries {
+		if reg.Types.Path == "" {
+			continue
+		}
 		if reg.Templates.Path != "" {
 			dir := reg.Templates.Path
 			if !filepath.IsAbs(dir) {
@@ -214,23 +230,45 @@ func resolveTemplateSource(cfg *config.RepoConfig, repoRoot, name string, versio
 				}, nil
 			}
 		}
-		if reg.Types.Path != "" {
-			typesAbs := reg.Types.Path
-			if !filepath.IsAbs(typesAbs) {
-				typesAbs = filepath.Join(repoRoot, typesAbs)
-			}
-			searched = append(searched, filepath.Join(typesAbs, filepath.FromSlash(name)))
-			src, found, err := ingotTemplateSource(reg.Name, typesAbs, name, version)
-			if err != nil {
-				return nil, err
-			}
-			if found {
-				return src, nil
-			}
+		typesAbs := reg.Types.Path
+		if !filepath.IsAbs(typesAbs) {
+			typesAbs = filepath.Join(repoRoot, typesAbs)
+		}
+		searched = append(searched, filepath.Join(typesAbs, filepath.FromSlash(name)))
+		src, found, err := ingotTemplateSource(reg.Name, typesAbs, name, version)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return src, nil
+		}
+	}
+	idxCache := map[string]*sync.RegistryIndex{}
+	for _, reg := range cfg.Registries {
+		var (
+			src   *templateSource
+			found bool
+			err   error
+		)
+		switch {
+		case reg.Types.Index != "":
+			searched = append(searched, reg.Types.Index)
+			src, found, err = indexTemplateSource(ctx, client, reg.Name, reg.Types.Index, name, version, idxCache)
+		case reg.Types.Git != "":
+			searched = append(searched, reg.Types.Git)
+			src, found, err = gitTemplateSource(ctx, client, reg.Name, reg.Types.Git, name, version)
+		default:
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return src, nil
 		}
 	}
 	if len(searched) == 0 {
-		return nil, fmt.Errorf("no registry with a local templates source (templates.path) or a path-backed types source in .smith/repo.yml — templates otherwise ship inside ingots, and remote registries cannot be read yet")
+		return nil, fmt.Errorf("no registries declared in .smith/repo.yml — declare a types source (path, index, or git) for smith new to render from")
 	}
 	return nil, fmt.Errorf("no template %q found (searched: %s)", name, strings.Join(searched, ", "))
 }
@@ -248,24 +286,11 @@ func ingotTemplateSource(regName, typesAbs, name string, version int) (src *temp
 	fetched, err := sync.FetchLocal(typesAbs, typeref.TypeRef{Name: name, Version: n})
 	switch {
 	case err == nil:
-		tmp, err := os.MkdirTemp("", "smith-new-*")
+		src, err := unpackTemplateSource(fetched, name, n, fmt.Sprintf("ingot %s (registry %q)", ingot.FileName(name, n), regName))
 		if err != nil {
-			return nil, false, fmt.Errorf("smith new: %w", err)
+			return nil, false, err
 		}
-		if err := ingot.Unpack(fetched.Content, tmp); err != nil {
-			os.RemoveAll(tmp)
-			return nil, false, fmt.Errorf("smith new: unpacking %s: %w", ingot.FileName(name, n), err)
-		}
-		vdir := filepath.Join(tmp, "template")
-		if info, err := os.Stat(filepath.Join(vdir, jig.TemplateDirName)); err != nil || !info.IsDir() {
-			os.RemoveAll(tmp)
-			return nil, false, fmt.Errorf("smith new: type %s@%d (registry %q) has no template — nothing to scaffold from", name, n, regName)
-		}
-		return &templateSource{
-			dir:     vdir,
-			desc:    fmt.Sprintf("ingot %s (registry %q)", ingot.FileName(name, n), regName),
-			cleanup: func() { os.RemoveAll(tmp) },
-		}, true, nil
+		return src, true, nil
 	case errors.Is(err, sync.ErrNotFound):
 		// Unsmelted dev loop: render straight from the source tree — but
 		// the source is always the CURRENT version, so an explicit older
@@ -286,6 +311,139 @@ func ingotTemplateSource(regName, typesAbs, name string, version int) (src *temp
 	default:
 		return nil, false, fmt.Errorf("smith new: %w", err)
 	}
+}
+
+// indexTemplateSource resolves the template inside an ingot published to a
+// static index registry: look the ref up in the catalog (version 0 selects
+// the highest published), fetch the artifact, and verify it against the
+// catalog hash. found is false when the type (or the requested version) is
+// absent from the catalog, so the search continues down the registry list;
+// a broken index or a hash mismatch is a hard error.
+func indexTemplateSource(ctx context.Context, client *http.Client, regName, indexURL, name string, version int, idxCache map[string]*sync.RegistryIndex) (src *templateSource, found bool, err error) {
+	idx, ok := idxCache[indexURL]
+	if !ok {
+		idx, err = sync.FetchIndex(ctx, client, indexURL)
+		if err != nil {
+			return nil, false, err
+		}
+		idxCache[indexURL] = idx
+	}
+	n := version
+	if n == 0 {
+		latest, lerr := latestIndexVersion(idx, name)
+		if errors.Is(lerr, sync.ErrNotFound) {
+			return nil, false, nil
+		}
+		if lerr != nil {
+			return nil, false, lerr
+		}
+		n = latest
+	}
+	entry, err := idx.Lookup(name, n)
+	if errors.Is(err, sync.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	ref := typeref.TypeRef{Name: name, Version: n}
+	fetched, err := sync.FetchFromIndex(ctx, client, entry, ref)
+	if errors.Is(err, sync.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	src, err = unpackTemplateSource(fetched, name, n, fmt.Sprintf("ingot %s (registry %q)", ingot.FileName(name, n), regName))
+	if err != nil {
+		return nil, false, err
+	}
+	return src, true, nil
+}
+
+// latestIndexVersion picks the highest published version of a type in an
+// index catalog — the default when --version is not given. A type absent
+// from the catalog (or with no versions) is an ErrNotFound wrap so the
+// caller falls through to the next registry; a malformed version key is a
+// hard error, matching FetchIndex's broken-index posture.
+func latestIndexVersion(idx *sync.RegistryIndex, name string) (int, error) {
+	t, ok := idx.Types[name]
+	if !ok {
+		return 0, fmt.Errorf("type %s: %w", name, sync.ErrNotFound)
+	}
+	latest := 0
+	for key := range t.Versions {
+		n, err := strconv.Atoi(key)
+		if err != nil {
+			return 0, fmt.Errorf("type %s: index version key %q is malformed", name, key)
+		}
+		if n > latest {
+			latest = n
+		}
+	}
+	if latest == 0 {
+		return 0, fmt.Errorf("type %s: %w", name, sync.ErrNotFound)
+	}
+	return latest, nil
+}
+
+// gitTemplateSource resolves the template inside an ingot published to a
+// git registry: the version comes from the type's published
+// project-type.json (main-is-truth) unless --version pins one, then the
+// ingot and its sidecar are fetched and verified the way smith sync does.
+// found is false when the registry does not hold the type (or version).
+func gitTemplateSource(ctx context.Context, client *http.Client, regName, gitURL, name string, version int) (src *templateSource, found bool, err error) {
+	base, err := rawBaseURL(gitURL)
+	if err != nil {
+		return nil, false, fmt.Errorf("registry %q: %w", regName, err)
+	}
+	n := version
+	if n == 0 {
+		n, err = sync.FetchProjectTypeVersion(ctx, client, base, name)
+		if errors.Is(err, sync.ErrNotFound) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	ref := typeref.TypeRef{Name: name, Version: n}
+	fetched, err := sync.Fetch(ctx, client, base, ref)
+	if errors.Is(err, sync.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	src, err = unpackTemplateSource(fetched, name, n, fmt.Sprintf("ingot %s (registry %q)", ingot.FileName(name, n), regName))
+	if err != nil {
+		return nil, false, err
+	}
+	return src, true, nil
+}
+
+// unpackTemplateSource unpacks a fetched, hash-verified ingot into a temp
+// dir and returns its template/ tree as the render source. An ingot that
+// cannot be unpacked, or carries no template, is a hard error.
+func unpackTemplateSource(fetched *sync.FetchedType, name string, version int, desc string) (*templateSource, error) {
+	tmp, err := os.MkdirTemp("", "smith-new-*")
+	if err != nil {
+		return nil, fmt.Errorf("smith new: %w", err)
+	}
+	if err := ingot.Unpack(fetched.Content, tmp); err != nil {
+		os.RemoveAll(tmp)
+		return nil, fmt.Errorf("smith new: unpacking %s: %w", ingot.FileName(name, version), err)
+	}
+	vdir := filepath.Join(tmp, "template")
+	if info, err := os.Stat(filepath.Join(vdir, jig.TemplateDirName)); err != nil || !info.IsDir() {
+		os.RemoveAll(tmp)
+		return nil, fmt.Errorf("smith new: type %s@%d (%s) has no template — nothing to scaffold from", name, version, desc)
+	}
+	return &templateSource{
+		dir:     vdir,
+		desc:    desc,
+		cleanup: func() { os.RemoveAll(tmp) },
+	}, nil
 }
 
 // resolveTypeVersion picks the type version to read under typesAbs/<name>.

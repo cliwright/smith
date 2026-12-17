@@ -86,6 +86,24 @@ func Fetch(ctx context.Context, client *http.Client, base string, ref typeref.Ty
 	return &FetchedType{Content: content, Hash: ingot.Hash(content)}, nil
 }
 
+// FetchProjectTypeVersion reads the version a raw-content git registry
+// currently publishes for a type: main-is-truth, so the type directory's
+// project-type.json names the current version. A 404 yields an ErrNotFound
+// wrap so the caller falls through to the next registry in priority order.
+func FetchProjectTypeVersion(ctx context.Context, client *http.Client, base, name string) (int, error) {
+	data, err := get(ctx, client, base+"/"+name+"/project-type.json")
+	if err != nil {
+		return 0, fmt.Errorf("type %s: %w", name, err)
+	}
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return 0, fmt.Errorf("type %s: project-type.json is malformed: %w", name, err)
+	}
+	return head.Version, nil
+}
+
 // FetchLocal reads and verifies one type version from a local registry
 // tree — the same two artifacts Fetch downloads, read from the shelf at
 // <root>/<type>/ on disk (the layout `smith smelt` writes). A missing
