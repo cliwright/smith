@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -29,7 +30,7 @@ const workflowsDirName = "workflows"
 // Everything after the first standalone "--" is captured verbatim and
 // broadcast to every step as SMITH_CLI_ARGS (shell-quoted join).
 func newRunCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "run <target> | <ns> <target> | <ns> <project> <target> | repo <alias> <target> | workflow <name> <target>",
 		Short: "Run targets: repo-wide, namespace-wide, one project, an attachment, or a workflow",
 		Long: `Run targets. Word count after "run" selects the scope:
@@ -44,6 +45,13 @@ workflow from workflows/*.yml (smith run workflow release ship). Project
 references are always namespaced — <namespace>/<name> — in manifests,
 workflows, and output.
 
+--downstream flips the fan-out direction: a run normally pulls in what the
+addressed scope NEEDS (its manifest prerequisites); with --downstream the
+root set expands to what NEEDS the scope — the scope plus everything that
+transitively depends on it (preview the set with "smith tree <ns> <project>
+--downstream"). At namespace scope that spills into other namespaces; at
+repo scope there is nothing outside, and it is an error.
+
 Everything after a standalone "--" is passed to steps as $SMITH_CLI_ARGS.`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
@@ -51,6 +59,9 @@ Everything after a standalone "--" is passed to steps as $SMITH_CLI_ARGS.`,
 			return runRun(cmd, args)
 		},
 	}
+	cmd.Flags().Bool("downstream", false,
+		"run the target on what depends on the addressed scope, not just what it depends on (project and namespace scopes only)")
+	return cmd
 }
 
 func runRun(cmd *cobra.Command, args []string) error {
@@ -64,16 +75,29 @@ func runRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	rc.cliArgs = joinPassthrough(passthrough)
+	downstream, err := cmd.Flags().GetBool("downstream")
+	if err != nil {
+		return err
+	}
 
 	switch args[0] {
 	case "repo":
+		if downstream {
+			return fmt.Errorf("--downstream is not supported for repo attachments: attachments have no downstream projects")
+		}
 		return rc.runRepo(cmd, args[1:])
 	case "workflow":
+		if downstream {
+			return fmt.Errorf("--downstream is not supported for workflows: a workflow is an explicit step list, not a graph scope")
+		}
 		return rc.runWorkflowDispatch(cmd, args[1:])
 	}
 
 	switch len(args) {
 	case 1:
+		if downstream {
+			return fmt.Errorf("--downstream at repo scope: downstream of the whole repository is the whole repository — run without it")
+		}
 		// A namespace in the bare position is almost certainly a listing
 		// attempt — say so, instead of the bare "no such target" error.
 		for _, ns := range rc.namespaces() {
@@ -88,6 +112,9 @@ func runRun(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
+		if downstream {
+			return rc.runDownstream(cmd, nsProjects, args[1], fmt.Sprintf("namespace %q", args[0]))
+		}
 		return rc.runTarget(cmd, args[1], nsProjects, fmt.Sprintf("namespace %q", args[0]))
 	case 3:
 		nsProjects, err := rc.requireNamespace(args[0])
@@ -98,10 +125,56 @@ func runRun(cmd *cobra.Command, args []string) error {
 		if !ok {
 			return unknownProjectError(args[0], args[1], nsProjects)
 		}
+		if downstream {
+			return rc.runDownstream(cmd, []discovery.Project{p}, args[2], strconv.Quote(p.Ref()))
+		}
 		return rc.runSingle(cmd, p, args[2])
 	default:
 		return fmt.Errorf("too many arguments: %s (grammar: smith run <target> | <ns> <target> | <ns> <project> <target>)", strings.Join(args, " "))
 	}
+}
+
+// runDownstream runs target over the downstream closure of seeds as one
+// ordinary plan: closure members whose composed types declare the target
+// become roots (in closure order, so the seeds run first — Build's closure
+// adds any cross-project prerequisites), the rest are skipped and reported
+// in the run summary. The plan funnels through executePlan like any other
+// run, so the trust gate, dotenv preflight, and fail-fast all apply
+// unchanged.
+func (rc *repoContext) runDownstream(cmd *cobra.Command, seeds []discovery.Project, target, scope string) error {
+	warnParallel(cmd)
+	closure, err := downstreamClosure(rc.projects, seeds)
+	if err != nil {
+		return err
+	}
+
+	var roots []targetrun.Node
+	skipped := 0
+	for _, p := range closure {
+		rt, err := rc.typeFor(p)
+		if err != nil {
+			return err
+		}
+		if _, ok := rt.ByTarget[target]; ok {
+			roots = append(roots, targetrun.Node{Project: p.Ref(), Target: target})
+		} else {
+			skipped++
+		}
+	}
+
+	if len(roots) == 0 {
+		return fmt.Errorf("no project downstream of %s declares target %q", scope, target)
+	}
+	plan, err := targetrun.Build(rc.allProjects(), rc.typeFor, roots, rc.repoRoot, rc.cliArgs)
+	if err != nil {
+		return err
+	}
+	var extras []string
+	if skipped > 0 {
+		extras = append(extras, fmt.Sprintf("skipped %d (type has no '%s' target) downstream of %s",
+			skipped, target, scope))
+	}
+	return rc.executePlan(cmd, plan, extras...)
 }
 
 // requireNamespace resolves a declared namespace to its projects.

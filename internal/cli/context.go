@@ -34,12 +34,11 @@ type envEntry struct {
 }
 
 // smith context                      the repo-level view
-// smith context libs/auth            one project's resolved environment
-// smith context libs/auth test       one target's view
-// smith context repo/schemas         an attachment's view
+// smith context libs auth            one project's resolved environment
+// smith context repo schemas         an attachment's view
 func newContextCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "context [<ns>/<name> | repo/<alias> [<target>]]",
+		Use:   "context [<namespace> [<project>]]",
 		Short: "Print the resolved environment for a scope instead of running",
 		Long: `Print the resolved, annotated environment a run would see — the
 selector, the dotenv layers, type and manifest environment, and the

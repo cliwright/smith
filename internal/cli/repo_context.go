@@ -212,9 +212,15 @@ func refOf(t *projecttype.ProjectType) string {
 
 // namespaces are the first path segments of the declared project_roots.
 func (rc *repoContext) namespaces() []string {
+	return namespacesOf(rc.cfg)
+}
+
+// namespacesOf returns the declared namespaces: the first path segments of
+// the workspace project_roots, sorted.
+func namespacesOf(cfg *config.RepoConfig) []string {
 	seen := map[string]bool{}
 	var ns []string
-	for _, root := range rc.cfg.Workspace.ProjectRoots {
+	for _, root := range cfg.Workspace.ProjectRoots {
 		first := strings.Split(filepath.ToSlash(root.Path), "/")[0]
 		if !seen[first] {
 			seen[first] = true
@@ -276,19 +282,26 @@ func attachmentManifest(alias string, rt config.RepoTarget) (*manifest.Manifest,
 }
 
 // buildAttachments models repo-level targets (repo_targets) as synthetic
+// projects through attachmentsFor; loadRepoContext calls this once and
+// caches the result.
+func (rc *repoContext) buildAttachments() ([]discovery.Project, error) {
+	return attachmentsFor(rc.cfg)
+}
+
+// attachmentsFor models repo-level targets (repo_targets) as synthetic
 // projects: an in-memory manifest named by the alias with the repo root as
 // its directory and the reserved "repo" namespace, routed through the
-// ordinary targetrun machinery. Sorted by alias. loadRepoContext calls this
-// once and caches the result.
-func (rc *repoContext) buildAttachments() ([]discovery.Project, error) {
-	aliases := make([]string, 0, len(rc.cfg.RepoTargets))
-	for alias := range rc.cfg.RepoTargets {
+// ordinary targetrun machinery. Sorted by alias. A broken repo_targets
+// entry is a load-time error.
+func attachmentsFor(cfg *config.RepoConfig) ([]discovery.Project, error) {
+	aliases := make([]string, 0, len(cfg.RepoTargets))
+	for alias := range cfg.RepoTargets {
 		aliases = append(aliases, alias)
 	}
 	sort.Strings(aliases)
 	out := make([]discovery.Project, 0, len(aliases))
 	for _, alias := range aliases {
-		m, err := attachmentManifest(alias, rc.cfg.RepoTargets[alias])
+		m, err := attachmentManifest(alias, cfg.RepoTargets[alias])
 		if err != nil {
 			return nil, err
 		}

@@ -58,15 +58,14 @@ smith help libs auth           # project help (smith.yml help:, type docs)
 smith help libs auth test      # target help: rendered steps, vars, docs
 ```
 
-Plus the two ref-addressed views:
+Plus the graph and environment views:
 
 ```sh
-smith impact libs/auth         # what depends on auth, seed first
-smith impact libs/auth test    # run test over that downstream line
-
-smith context                  # the repo-level resolved environment
-smith context libs auth        # one project's environment, annotated
-smith context repo schemas     # an attachment's view
+smith tree libs auth               # what auth needs, as a tree
+smith tree libs auth --downstream  # what needs auth — the reverse
+smith context                      # the repo-level resolved environment
+smith context libs auth            # one project's environment, annotated
+smith context repo schemas         # an attachment's view
 ```
 
 ## What a run looks like
@@ -105,40 +104,51 @@ say so at the end:
 ran 3, skipped 1 (type has no 'lint' target)
 ```
 
-## Impact: verifying a change downstream
+## Downstream: verifying a change
 
 `depends_on` answers "what must run before me?" — the run closure handles
-that. `impact` answers the reverse question: "I changed this project — what
-cares?"
+that. `--downstream` answers the reverse question: "I changed this project
+— what cares?" The flag means the same thing on the two commands that take
+it: `tree` shows the set, `run` executes over it.
 
 ```sh
-smith impact libs/oranges          # print transitive dependents, seed first
-smith impact libs/oranges test     # run test over the whole downstream line
+smith tree libs/oranges --downstream        # what needs oranges, as a tree
+smith run libs oranges test --downstream    # run test over that line
 ```
 
-The print form lists the seed plus everything that transitively depends on
-it, one ref per line, dependency-first (the seed first, each dependent
-after everything it depends on). It loads no types, so it works even in a
-repo with nothing installed.
+The tree prints the seed plus everything that transitively depends on it;
+diamonds expand once, later occurrences are marked `(seen above)`, and
+`--plain` gives a flat dependency-first list (seed first) for scripting.
+Both views load no types, so they work even in a repo with nothing
+installed.
 
-The run form builds ONE ordinary plan whose roots are the closure members
-whose types declare the target — the seed runs first, prerequisites are
-pulled in by the usual closure, members without the target are skipped and
-reported:
+```text
+libs/oranges
+├── libs/apples
+│   └── services/bananas
+└── libs/grapes
+    └── services/bananas (seen above)
+```
+
+The run builds ONE ordinary plan whose roots are the closure members whose
+types declare the target — the seed runs first, prerequisites are pulled in
+by the usual closure, members without the target are skipped and reported:
 
 ```text
 ran 3, skipped 1 (type has no 'test' target) downstream of "libs/oranges"
 ```
 
-Everything a normal run gives you applies unchanged: the trust gate, the
-environment, fail-fast. If nothing downstream declares the target:
+At namespace scope (`smith run libs test --downstream`) the seeds are every
+project in the namespace and the run spills into whatever depends on any of
+them, other namespaces included. At repo scope downstream of everything is
+everything, so the flag is a loud error there — as it is for attachments
+and workflows. Everything a normal run gives you applies unchanged: the
+trust gate, the environment, fail-fast. If nothing downstream declares the
+target:
 
 ```text
 no project downstream of "libs/oranges" declares target "test"
 ```
-
-`impact` is a verb, not a reserved word: a target literally named `impact`
-stays runnable via `smith run libs oranges impact`.
 
 This is verification, not release: the human decides what "safe" means —
 usually the dependent's `test`, sometimes `plan` — and a release flow

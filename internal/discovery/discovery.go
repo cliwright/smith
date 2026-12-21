@@ -153,11 +153,11 @@ func FindProjects(repoRoot string, cfg *config.RepoConfig) ([]Project, error) {
 // references must be namespaced refs (<namespace>/<name>) matching a
 // discovered project, repo references must match a repo_targets alias, no
 // self-dependencies, and no dependency cycles — the repo's graph is acyclic
-// by load, so every command (and the impact query's reverse traversal) can
-// rely on it. Repo attachments are dependency LEAVES (their synthetic
-// manifests declare no depends_on), so they resolve but never participate
-// in the cycle graph. projects must be sorted so the first error reported
-// is deterministic.
+// by load, so every command (and the downstream closures' reverse
+// traversal) can rely on it. Repo attachments are dependency LEAVES (their
+// synthetic manifests declare no depends_on), so they resolve but never
+// participate in the cycle graph. projects must be sorted so the first
+// error reported is deterministic.
 func validateDependencies(projects []Project, cfg *config.RepoConfig) error {
 	refs := make(map[string]bool, len(projects))
 	for _, p := range projects {

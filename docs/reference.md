@@ -23,7 +23,10 @@
 | `smith list --projects` / `-p` | Print every discovered project as its `<ns>/<name>` ref, sorted, annotated with its smith.yml `description:` when set. Cheap discovery only. |
 | `smith list --all` | Print every target in the workspace as `ns/name:target` lines (grep-able index; machine-plain). Resolves types; needs a synced lock. |
 | `smith tree` | Print the discovered repo: roots, projects, type refs, dependencies. |
-| `smith tree --show-deps` | Add a `Dependencies:` section with one line per `depends_on` entry. |
+| `smith tree <ns>` | Print one namespace's directory subtree. |
+| `smith tree <ns> <name>` | Print the dependency tree rooted at the project — "what I need". Pure manifest inspection; repeated subtrees expand once, later occurrences are marked `(seen above)`. `--plain` prints the closure as a flat dependency-first list (leaves first, seed last). |
+| `smith tree <ns> <name> --downstream` | The reverse view — "what needs me": the seed plus everything that transitively depends on it. `--plain` prints the flat dependency-first list (seed first). This is the set `smith run <ns> <name> <target> --downstream` runs over. |
+| `smith tree --show-deps` | Add a `Dependencies:` section with one line per `depends_on` entry (scoped to the shown tree on the narrowed views). |
 | `smith types` | List installed types with lock and trust status: `[pinned / not pinned / hash mismatch — run smith sync, trusted / untrusted / stale]`. |
 | `smith types <name>` | List the installed versions of one type. |
 | `smith types <name>@<version>` | Full detail: description, tools, params, environment, targets, depends_on, status, trust. |
@@ -61,6 +64,7 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 | `smith run <target>` | Run a target repo-wide, in dependency order. |
 | `smith run <ns> <target>` | Run a target on every project in the namespace that declares it; others are skipped and reported. |
 | `smith run <ns> <name> <target>` | Run a target on one project, dependencies first. |
+| `smith run <ns> [<name>] <target> --downstream` | Flip the fan-out: run on what depends on the addressed project (or namespace) — the scope plus its transitive dependents, seed(s) first, non-declarers skipped and reported (`ran 3, skipped 1 … downstream of "libs/oranges"`). Errors at repo scope, for attachments, and for workflows. Preview the set with `smith tree <ns> <name> --downstream`. |
 | `smith run … -- <args…>` | Pass everything after `--` to the steps as `$SMITH_CLI_ARGS` (also `{{.SMITH_CLI_ARGS}}`). |
 | `smith run repo <alias> <target>` | Run an attachment (repo-level target). |
 | `smith run workflow` | List the repo's workflows. |
@@ -71,8 +75,6 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 | `smith help <ns>` | Namespace help: renders `.smith/help/<ns>.md` (markdown, through the display pipeline); without the file, the project listing plus a hint. `smith help repo` reads `.smith/help/repo.md`. |
 | `smith help <ns> <name>` | Project help: the manifest's `help:` text, then the generated summary (variables, environment), then the type's `help/project.md`. Attachments: `smith help repo <alias>`. |
 | `smith help <ns> <name> <target>` | Target help: rendered steps, vars used, plus the type's `help/<target>.md`. |
-| `smith impact <ns>/<name>` | Print the project's transitive dependents, one ref per line, dependency-first (seed first). Pure graph inspection — works with nothing installed. |
-| `smith impact <ns>/<name> <target>` | Run `<target>` over the downstream closure as one plan: seed first, closure members without the target skipped and reported (`ran 3, skipped 1 … downstream of "libs/oranges"`); the trust gate and fail-fast apply. |
 | `smith context` · `smith context <ns> <name>` · `smith context repo <alias>` | Print the resolved environment for the repo or one project/attachment instead of running. |
 
 ## Global flags
