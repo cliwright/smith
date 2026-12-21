@@ -186,8 +186,70 @@ func (rc *repoContext) typeFor(p discovery.Project) (*targetrun.Resolved, error)
 		rt.Includes[ns] = &targetrun.Include{Type: prefixed}
 		rt.Dirs[ref.String()] = dir
 	}
+	if err := applyExclusions(p, rt); err != nil {
+		return nil, err
+	}
 	rc.types[p.Ref()] = rt
 	return rt, nil
+}
+
+// applyExclusions removes the manifest's exclude entries from the composed
+// target set: an excluded target does not exist anywhere targets are named
+// (runs, lists, help, workflows). Two hard errors protect the graph:
+// excluding a target the composed types do not declare (a typo, or a stale
+// entry after a type bump), and excluding one a kept target requires —
+// either through the owning type's target wiring, or through a manifest
+// depends_on "before" entry, which would become dead wiring.
+func applyExclusions(p discovery.Project, rt *targetrun.Resolved) error {
+	if len(p.Manifest.Exclude) == 0 {
+		return nil
+	}
+	excluded := map[string]bool{}
+	for _, name := range p.Manifest.Exclude {
+		if excluded[name] {
+			return fmt.Errorf("project %q: exclude lists %q twice", p.Ref(), name)
+		}
+		if _, ok := rt.ByTarget[name]; !ok {
+			return fmt.Errorf("project %q: exclude lists %q, but the composed types declare no such target (targets: %s)",
+				p.Ref(), name, strings.Join(sortedKeys(rt.ByTarget), ", "))
+		}
+		excluded[name] = true
+		delete(rt.ByTarget, name)
+	}
+
+	// Type-level dangling wiring: no kept target may transitively require
+	// an excluded one on its owning type's depends_on graph (composition
+	// already confined that graph to the owning type).
+	for target, owner := range rt.ByTarget {
+		queue := []string{target}
+		seen := map[string]bool{target: true}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, dep := range owner.DependsOn[cur] {
+				if excluded[dep] {
+					return fmt.Errorf("project %q: target %q requires the excluded target %q via the type's target wiring — keep it, or exclude %q too",
+						p.Ref(), target, dep, target)
+				}
+				if !seen[dep] {
+					seen[dep] = true
+					queue = append(queue, dep)
+				}
+			}
+		}
+	}
+
+	// Manifest-level dead wiring: a depends_on "before" entry naming an
+	// excluded local target would never fire.
+	for _, d := range p.Manifest.DependsOn {
+		for _, before := range d.Before {
+			if excluded[before] {
+				return fmt.Errorf("project %q: dependency on %q runs before the excluded target %q — keep the target, or rewire the dependency",
+					p.Ref(), d.Name(), before)
+			}
+		}
+	}
+	return nil
 }
 
 // typesDir is the repo-local install root for fetched project types:

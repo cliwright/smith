@@ -13,6 +13,7 @@ import (
 	"github.com/cliwright/smith/internal/config"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/projecttype"
+	"github.com/cliwright/smith/internal/targetrun"
 	"github.com/cliwright/smith/internal/term"
 )
 
@@ -214,6 +215,18 @@ func runListAll(cmd *cobra.Command) error {
 	return nil
 }
 
+// visibleTargets returns the type's targets that survive composition: the
+// composed set is the truth, so manifest exclude entries never list.
+func visibleTargets(rt *targetrun.Resolved, t *projecttype.ProjectType) []string {
+	var targets []string
+	for _, name := range sortedKeys(t.Targets) {
+		if _, ok := rt.ByTarget[name]; ok {
+			targets = append(targets, name)
+		}
+	}
+	return targets
+}
+
 // listTargets prints the target names a project's types declare as a roomy
 // view: a blank line, a " -- name - description -- " banner (the canonical
 // ref; the description comes from the manifest's optional description: key
@@ -225,7 +238,8 @@ func runListAll(cmd *cobra.Command) error {
 // headings (blank-line separated), the padding rule applied per section.
 // Includes append one group per namespace — heading "<namespace>
 // (name@version):", targets carrying their <namespace>.<target> names —
-// after the main groups. The banner is bold on a terminal, plain in pipes.
+// after the main groups. Groups left empty by manifest exclusions are
+// omitted. The banner is bold on a terminal, plain in pipes.
 func (rc *repoContext) listTargets(cmd *cobra.Command, p discovery.Project) error {
 	rt, err := rc.typeFor(p)
 	if err != nil {
@@ -234,7 +248,7 @@ func (rc *repoContext) listTargets(cmd *cobra.Command, p discovery.Project) erro
 	out := stdout(cmd)
 	style := term.For(out)
 	listTypeTargets := func(t *projecttype.ProjectType, indent string) {
-		targets := sortedKeys(t.Targets)
+		targets := visibleTargets(rt, t)
 		width := 0
 		for _, name := range targets {
 			if t.Targets[name].Description != "" && len(name) > width {
@@ -257,16 +271,24 @@ func (rc *repoContext) listTargets(cmd *cobra.Command, p discovery.Project) erro
 	if len(rt.Types) == 1 {
 		listTypeTargets(rt.Types[0], "  ")
 	} else {
-		for i, t := range rt.Types {
-			if i > 0 {
+		printed := 0
+		for _, t := range rt.Types {
+			if len(visibleTargets(rt, t)) == 0 {
+				continue
+			}
+			if printed > 0 {
 				fmt.Fprintln(out)
 			}
 			fmt.Fprintf(out, "  %s@%d:\n", t.Name, t.Version)
 			listTypeTargets(t, "    ")
+			printed++
 		}
 	}
 	for _, ns := range sortedKeys(rt.Includes) {
 		t := rt.Includes[ns].Type
+		if len(visibleTargets(rt, t)) == 0 {
+			continue
+		}
 		fmt.Fprintf(out, "\n  %s (%s@%d):\n", ns, t.Name, t.Version)
 		listTypeTargets(t, "    ")
 	}

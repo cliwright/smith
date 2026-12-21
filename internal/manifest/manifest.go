@@ -64,6 +64,13 @@ type Manifest struct {
 	// include), and each include's params/environment scope to that
 	// include, never merging with the main types'.
 	Includes map[string]Include `json:"include,omitempty" yaml:"include,omitempty"`
+	// Exclude lists targets the composed types declare that this project
+	// does not get: an excluded target does not exist anywhere targets are
+	// named (runs, lists, help, workflows). Entries are full target refs —
+	// plain names for main-type targets, <namespace>.<target> for include
+	// targets. Excluding an undeclared target, or one a kept target
+	// requires via the type's target wiring, is a hard error.
+	Exclude []string `json:"exclude,omitempty" yaml:"exclude,omitempty"`
 
 	node *yaml.Node
 }

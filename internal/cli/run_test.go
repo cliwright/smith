@@ -71,6 +71,7 @@ type manifestSpec struct {
 	params   map[string]string
 	includes map[string]includeSpec // namespace → attached capability type
 	desc     string                 // optional description: line, rendered when set
+	exclude  []string               // smith.yml exclude: targets the project declines
 }
 
 // includeSpec is one fixture include entry: the type ref plus scoped
@@ -312,6 +313,9 @@ func renderManifest(spec manifestSpec) string {
 				}
 			}
 		}
+	}
+	if len(spec.exclude) > 0 {
+		fmt.Fprintf(&b, "exclude: [%s]\n", strings.Join(spec.exclude, ", "))
 	}
 	if len(spec.deps) > 0 {
 		b.WriteString("depends_on:\n")

@@ -277,6 +277,16 @@ func TestLoadRejectsInvalidDocs(t *testing.T) {
 			yaml: valid + "include:\n  changelog:\n    type: changelog/git-cliff/repo@1\n    params:\n      a: [b]\n",
 			want: "params",
 		},
+		{
+			name: "exclude entry must be a target ref",
+			yaml: valid + "exclude: [Publish]\n",
+			want: "exclude",
+		},
+		{
+			name: "exclude must not repeat an entry",
+			yaml: valid + "exclude: [publish, publish]\n",
+			want: "exclude",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -292,6 +302,22 @@ func TestLoadRejectsInvalidDocs(t *testing.T) {
 				t.Errorf("Load(%q) error = %q, want substring %q", path, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestLoadExclude: the exclude list parses into the manifest.
+func TestLoadExclude(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "smith.yml")
+	yaml := "version: 1\nname: demo\ntype: python/astral/lib@1\nexclude: [publish, db.seed]\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !slices.Equal(m.Exclude, []string{"publish", "db.seed"}) {
+		t.Errorf("Exclude = %v, want [publish db.seed]", m.Exclude)
 	}
 }
 

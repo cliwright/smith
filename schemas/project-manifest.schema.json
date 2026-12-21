@@ -145,6 +145,13 @@
         ]
       }
     },
+    "exclude": {
+      "description": "Targets the composed type(s) declare that this project does not get. Excluded targets do not exist anywhere targets are named (runs, lists, help, workflows). Entries are full target refs: plain names for main-type targets, <namespace>.<target> for include targets. Excluding an undeclared target, or one a kept target requires via the type's target wiring, is a hard error.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" }
+    },
     "params": {
       "description": "Values for params the project type declares. Keys not declared by the type are a hard error at execution time.",
       "type": "object",

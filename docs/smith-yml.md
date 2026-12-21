@@ -31,6 +31,7 @@ environment:
 | `type` | yes | One type ref (`python/astral/lib@1`) or a list of refs for a multi-type project (deprecated — prefer `include`). |
 | `include` | no | Attached capability types under namespaces; targets become `<namespace>.<target>`. See [Type includes](#type-includes). |
 | `depends_on` | no | Projects that must build before this one. Sugar string or explicit mapping (below). |
+| `exclude` | no | Targets from the composed type(s) this project does not get. See [Exclude](#exclude). |
 | `params` | no | Values for the type's parameters. Keys must exist on the type. |
 | `environment` | no | Extra environment variables for this project's steps. Values are templates. |
 | `dotenv` | no | `true` loads `dotenv/.env` and the selected overlay for this project. Off by default. |
@@ -76,6 +77,29 @@ Both lists default to `[build]`. Dependency names must match discovered
 projects (or declared `repo_targets` aliases for the repo form);
 self-dependencies and dangling names fail discovery. Attachments are
 dependency leaves: they never declare `depends_on` of their own.
+
+## Exclude
+
+A project gets every target its composed types declare — unless it
+declines one:
+
+```yaml
+type: python/astral/lib@3
+exclude: [publish]      # this library never publishes a wheel
+```
+
+An excluded target does not exist anywhere targets are named: `smith run
+libs auth publish` fails with "no such target", lists and help omit it,
+and a workflow or another project's `depends_on` naming it is a hard
+error. Entries are full target refs — plain names for main-type targets,
+`<namespace>.<target>` for include targets (to drop a whole include, drop
+the `include` entry instead).
+
+Two things are hard errors, because both would break the graph quietly:
+excluding a target the composed types do not declare (a typo, or a stale
+entry after a type bump), and excluding one a kept target requires — via
+the type's own target wiring, or via a `depends_on` `before:` entry in
+this manifest.
 
 ## Parameters
 
