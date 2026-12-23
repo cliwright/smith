@@ -99,6 +99,86 @@ func TestMergeAndEntries(t *testing.T) {
 	}
 }
 
+func TestLoadStackSkipsMissingFiles(t *testing.T) {
+	dir := t.TempDir() // no dotenv/ dir at all
+	layers, err := LoadStack(dir, "dev")
+	if err != nil {
+		t.Fatalf("LoadStack with no files: %v", err)
+	}
+	if len(layers) != 0 {
+		t.Errorf("layers = %v, want none", layers)
+	}
+	if got := Overlays(layers); got != 0 {
+		t.Errorf("Overlays = %d, want 0", got)
+	}
+}
+
+// An overlay with no base beneath it forms a valid one-layer stack.
+func TestLoadStackOverlayWithoutBase(t *testing.T) {
+	dir := t.TempDir()
+	path := OverlayPath(dir, "dev")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("K=overlay\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	layers, err := LoadStack(dir, "dev")
+	if err != nil {
+		t.Fatalf("LoadStack: %v", err)
+	}
+	if len(layers) != 1 || !layers[0].Overlay || layers[0].Vars["K"] != "overlay" {
+		t.Errorf("layers = %+v, want the single overlay layer", layers)
+	}
+	if got := Overlays(layers); got != 1 {
+		t.Errorf("Overlays = %d, want 1", got)
+	}
+}
+
+// A full stack loads base first, overlay second, and counts one overlay.
+func TestLoadStackBaseThenOverlay(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{".env": "K=base\n", ".dev.env": "K=overlay\n"} {
+		path := filepath.Join(dir, "dotenv", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	layers, err := LoadStack(dir, "dev")
+	if err != nil {
+		t.Fatalf("LoadStack: %v", err)
+	}
+	if len(layers) != 2 || layers[0].Overlay || !layers[1].Overlay {
+		t.Errorf("layers = %+v, want base then overlay", layers)
+	}
+	if layers[0].Vars["K"] != "base" || layers[1].Vars["K"] != "overlay" {
+		t.Errorf("layers = %+v, want base then overlay values", layers)
+	}
+	if got := Overlays(layers); got != 1 {
+		t.Errorf("Overlays = %d, want 1", got)
+	}
+}
+
+// Optional files does not mean lenient parsing: a file that exists but is
+// malformed is still a hard error naming the file and line.
+func TestLoadStackParseErrorStillLoud(t *testing.T) {
+	dir := t.TempDir()
+	path := BasePath(dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("not a kv line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadStack(dir, "")
+	if err == nil || !strings.Contains(err.Error(), "not a KEY=VALUE") || !strings.Contains(err.Error(), path) {
+		t.Errorf("LoadStack error = %v, want the malformed line and the file path", err)
+	}
+}
+
 func TestLoadFileRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "dotenv", ".env")

@@ -87,7 +87,7 @@ When enabled, Smith reads only the `dotenv/` directory at that level
 (repo root or project directory), never any other `.env` file:
 
 ```
-dotenv/.env          # base file, always loaded
+dotenv/.env          # base file, loaded when present
 dotenv/.dev.env      # overlay, loaded when the selector is "dev"
 dotenv/.prod.env     # overlay, loaded when the selector is "prod"
 ```
@@ -98,6 +98,14 @@ per the chain above. A typical split: credentials and endpoints in the
 repo base, per-project overrides in the project files, secrets for a
 specific environment in the overlays.
 
+Every file is optional. `dotenv/` is the conventional home of gitignored
+local configuration, so a missing file is skipped, never an error: a fresh
+clone or a CI checkout holding no files at all simply loads nothing, and
+variables arrive from the real environment instead (layer 1 of the chain
+above). One caveat: a selected environment still requires an overlay
+*somewhere* (below), so a repo that gitignores its overlays should not set
+`smith_env.default` — or should commit the overlays.
+
 Parsing is strict, on purpose:
 
 - Every line is `KEY=VALUE`, a blank line, or a `#` comment. Anything else
@@ -105,7 +113,6 @@ Parsing is strict, on purpose:
 - Keys match `[A-Za-z_][A-Za-z0-9_]*`. Duplicate keys are an error.
 - Values are literal. One matching pair of surrounding quotes is stripped;
   there is no interpolation or expansion.
-- Enabling dotenv without the base file is an error before any step runs.
 - Selecting an environment with no overlay at any enabled level is an
   error before any step runs. (An overlay at one level is enough.)
 

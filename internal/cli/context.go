@@ -145,7 +145,7 @@ func (rc *repoContext) printRepoContext(cmd *cobra.Command) error {
 		if err != nil {
 			return fmt.Errorf("resolving repo root: %w", err)
 		}
-		layers, err := dotenv.LoadStack(absRoot, env, ".smith/repo.yml")
+		layers, err := dotenv.LoadStack(absRoot, env)
 		if err != nil {
 			return err
 		}
@@ -157,7 +157,11 @@ func (rc *repoContext) printRepoContext(cmd *cobra.Command) error {
 		}
 	}
 	if len(entries) == 0 {
-		fmt.Fprintln(out, "# no environment selected and repo dotenv is not enabled (set dotenv: true in .smith/repo.yml)")
+		if rc.cfg.Dotenv {
+			fmt.Fprintln(out, "# no environment selected and no repo dotenv files exist (dotenv/ files are optional — see environments docs)")
+		} else {
+			fmt.Fprintln(out, "# no environment selected and repo dotenv is not enabled (set dotenv: true in .smith/repo.yml)")
+		}
 		return nil
 	}
 	printEntries(out, entries)
@@ -242,7 +246,7 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 	projEnabled := p.Manifest.Dotenv && p.Dir != "."
 	overlays := 0
 	if rc.cfg.Dotenv {
-		layers, err := dotenv.LoadStack(absRoot, env, ".smith/repo.yml")
+		layers, err := dotenv.LoadStack(absRoot, env)
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +260,7 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 	}
 	if projEnabled {
 		dir := filepath.Join(absRoot, filepath.FromSlash(p.Dir))
-		layers, err := dotenv.LoadStack(dir, env, fmt.Sprintf("project %q (smith.yml)", p.Ref()))
+		layers, err := dotenv.LoadStack(dir, env)
 		if err != nil {
 			return nil, err
 		}

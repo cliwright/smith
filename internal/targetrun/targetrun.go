@@ -472,12 +472,12 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 
 	// loadLevel loads one opt-in level via dotenv.LoadStack and flattens its
 	// layers into sorted KEY=VALUE entries (base first, overlay winning).
-	loadLevel := func(dir, source string, optedIn bool) ([]string, error) {
+	loadLevel := func(dir string, optedIn bool) ([]string, error) {
 		if !optedIn {
 			return nil, nil
 		}
 		enabled = true
-		layers, err := dotenv.LoadStack(dir, p.SmithEnv, source)
+		layers, err := dotenv.LoadStack(dir, p.SmithEnv)
 		if err != nil {
 			return nil, err
 		}
@@ -489,7 +489,7 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 		return dotenv.Entries(merged), nil
 	}
 
-	entries, err := loadLevel(absRoot, ".smith/repo.yml", p.RepoDotenv)
+	entries, err := loadLevel(absRoot, p.RepoDotenv)
 	if err != nil {
 		return err
 	}
@@ -512,7 +512,7 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 		if p.dirs[name] != "." {
 			dir = filepath.Join(absRoot, filepath.FromSlash(p.dirs[name]))
 		}
-		entries, err := loadLevel(dir, fmt.Sprintf("project %q (smith.yml)", name), true)
+		entries, err := loadLevel(dir, true)
 		if err != nil {
 			return err
 		}

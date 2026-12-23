@@ -156,20 +156,35 @@ func TestPrepareDotenvOptOutContributesNothing(t *testing.T) {
 	}
 }
 
-func TestPrepareDotenvMissingBase(t *testing.T) {
+// Missing dotenv files are skipped, never an error (ADR 0004): dotenv/ is
+// the conventional home of gitignored local configuration, so an opted-in
+// level with no files — a fresh clone, a CI checkout — contributes nothing
+// and the run proceeds.
+func TestPrepareDotenvMissingFilesAreSkipped(t *testing.T) {
+	repo := t.TempDir() // no dotenv/ dirs at all, both levels opted in
+
+	plan := buildDotenvPlan(t, repo, true, nil, nil)
+	plan.RepoDotenv = true
+	if err := plan.PrepareDotenv(repo); err != nil {
+		t.Fatalf("PrepareDotenv with no dotenv files anywhere: %v", err)
+	}
+	runDotenvPlan(t, plan, repo) // the run itself must succeed
+}
+
+// An overlay with no base beneath it still loads — and still satisfies the
+// selected environment, so the no-overlay-anywhere error does not fire.
+func TestPrepareDotenvOverlayWithoutBase(t *testing.T) {
 	repo := t.TempDir()
+	writeDotenvFile(t, repo, ".dev.env", "CHAIN=repo-overlay\n") // no .env base
 
 	plan := buildDotenvPlan(t, repo, false, nil, nil)
 	plan.RepoDotenv = true
-	err := plan.PrepareDotenv(repo)
-	if err == nil || !strings.Contains(err.Error(), "repo.yml") || !strings.Contains(err.Error(), "dotenv") {
-		t.Errorf("missing repo base error = %v, want it to name repo.yml and the dotenv path", err)
+	plan.SmithEnv = "dev"
+	if err := plan.PrepareDotenv(repo); err != nil {
+		t.Fatalf("PrepareDotenv: %v", err)
 	}
-
-	plan = buildDotenvPlan(t, repo, true, nil, nil) // project opted in, no dir
-	err = plan.PrepareDotenv(repo)
-	if err == nil || !strings.Contains(err.Error(), `"libs/alpha"`) {
-		t.Errorf("missing project base error = %v, want it to name the project", err)
+	if got, _ := lastEnvValue(runDotenvPlan(t, plan, repo), "CHAIN"); got != "repo-overlay" {
+		t.Errorf("CHAIN = %q, want repo-overlay", got)
 	}
 }
 

@@ -3,7 +3,9 @@
 // opt-in per level (the dotenv: key of .smith/repo.yml and smith.yml) and
 // never touches any other .env location — the directory name is the
 // convention. Files are parameters, not secrets machinery: parsing is strict
-// and loud.
+// and loud for files that exist, while missing files are skipped — dotenv/
+// is the conventional home of gitignored local configuration, so a fresh
+// clone or a CI checkout holding no files at all loads nothing (ADR 0004).
 package dotenv
 
 import (
@@ -114,34 +116,38 @@ func Entries(vars map[string]string) []string {
 }
 
 // Layer is one loaded dotenv file: its absolute path (for display and
-// errors) and the variables it sets.
+// errors), the variables it sets, and whether it is an environment overlay
+// (vs. the base file) — a stack may hold an overlay with no base beneath it.
 type Layer struct {
-	Path string
-	Vars map[string]string
+	Path    string
+	Vars    map[string]string
+	Overlay bool
 }
 
 // LoadStack loads the dotenv stack of the directory dir/dotenv: the base
-// .env — required; a missing one is a hard error naming the opting-in file
-// (".smith/repo.yml", or a project's smith.yml, via source) — and, when env
-// is non-empty, the optional overlay .<env>.env. Layers are returned in load
-// order (base first); callers merge in that order so later layers win per
-// key. Parse errors carry the file path and line.
-func LoadStack(dir, env, source string) ([]Layer, error) {
+// .env and, when env is non-empty, the overlay .<env>.env. Both files are
+// optional — dotenv/ is the conventional home of gitignored local
+// configuration, so a missing file is skipped, never an error (ADR 0004); a
+// file that exists is parsed strictly. Layers are returned in load order
+// (base first); callers merge in that order so later layers win per key.
+// Parse errors carry the file path and line.
+func LoadStack(dir, env string) ([]Layer, error) {
+	var layers []Layer
 	basePath := BasePath(dir)
 	base, err := LoadFile(basePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("%s sets dotenv: true but %s does not exist", source, basePath)
-		}
+	switch {
+	case err == nil:
+		layers = append(layers, Layer{Path: basePath, Vars: base})
+	case errors.Is(err, os.ErrNotExist):
+	default:
 		return nil, err
 	}
-	layers := []Layer{{Path: basePath, Vars: base}}
 	if env != "" {
 		overlayPath := OverlayPath(dir, env)
 		overlay, err := LoadFile(overlayPath)
 		switch {
 		case err == nil:
-			layers = append(layers, Layer{Path: overlayPath, Vars: overlay})
+			layers = append(layers, Layer{Path: overlayPath, Vars: overlay, Overlay: true})
 		case errors.Is(err, os.ErrNotExist):
 		default:
 			return nil, err
@@ -150,13 +156,15 @@ func LoadStack(dir, env, source string) ([]Layer, error) {
 	return layers, nil
 }
 
-// Overlays counts the overlay layers in a stack (0 or 1 today; derived from
-// the layer count so the policy survives future layering changes).
+// Overlays counts the overlay layers in a stack.
 func Overlays(layers []Layer) int {
-	if len(layers) == 0 {
-		return 0
+	n := 0
+	for _, l := range layers {
+		if l.Overlay {
+			n++
+		}
 	}
-	return len(layers) - 1
+	return n
 }
 
 // NoOverlayError is the hard error for a selected environment with no

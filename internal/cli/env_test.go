@@ -152,3 +152,47 @@ func TestRootEnvFlagEndToEnd(t *testing.T) {
 		t.Errorf("markers grew despite the failed run: %q", got)
 	}
 }
+
+// TestRootDotenvMissingFilesEndToEnd is the CI shape (ADR 0004): dotenv: true
+// is committed, but the gitignored dotenv/ files are absent. The run must
+// succeed, with variables arriving from the process environment.
+func TestRootDotenvMissingFilesEndToEnd(t *testing.T) {
+	repo := t.TempDir()
+	markers := filepath.Join(repo, "markers")
+	writeDispatchRepo(t, repo,
+		map[string]manifestSpec{
+			"libs/alpha": {name: "alpha", typ: "mock/std/lib@1"},
+		},
+		map[string]typeSpec{
+			"mock/std/lib@1": {
+				targets: map[string][]string{
+					"build": {fmt.Sprintf(`printf 'CHAIN=%%s\n' "${CHAIN:-unset}" >> %s`, markers)},
+				},
+				wd: projecttype.WorkingDirRepo,
+			},
+		})
+
+	// dotenv: true, but no dotenv/ directory anywhere — the fresh-clone/CI
+	// checkout.
+	repoYML := filepath.Join(repo, ".smith", "repo.yml")
+	data, err := os.ReadFile(repoYML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(repoYML, append(data, []byte("dotenv: true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHAIN", "from-ci")
+	t.Chdir(repo)
+
+	if _, err := run(t, "run", "libs", "alpha", "build"); err != nil {
+		t.Fatalf("run with dotenv enabled but no files: %v", err)
+	}
+	data, err = os.ReadFile(markers)
+	if err != nil {
+		t.Fatalf("markers: %v", err)
+	}
+	if got, want := string(data), "CHAIN=from-ci\n"; got != want {
+		t.Errorf("markers = %q, want %q (process environment flows through)", got, want)
+	}
+}
