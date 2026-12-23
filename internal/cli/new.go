@@ -314,51 +314,63 @@ func ingotTemplateSource(regName, typesAbs, name string, version int) (src *temp
 }
 
 // indexTemplateSource resolves the template inside an ingot published to a
-// static index registry: look the ref up in the catalog (version 0 selects
-// the highest published), fetch the artifact, and verify it against the
-// catalog hash. found is false when the type (or the requested version) is
-// absent from the catalog, so the search continues down the registry list;
-// a broken index or a hash mismatch is a hard error.
+// static index registry via fetchIndexIngot and unpacks it. found is false
+// when the catalog does not hold the type (or the requested version), so the
+// search continues down the registry list.
 func indexTemplateSource(ctx context.Context, client *http.Client, regName, indexURL, name string, version int, idxCache map[string]*sync.RegistryIndex) (src *templateSource, found bool, err error) {
-	idx, ok := idxCache[indexURL]
-	if !ok {
-		idx, err = sync.FetchIndex(ctx, client, indexURL)
-		if err != nil {
-			return nil, false, err
-		}
-		idxCache[indexURL] = idx
-	}
-	n := version
-	if n == 0 {
-		latest, lerr := latestIndexVersion(idx, name)
-		if errors.Is(lerr, sync.ErrNotFound) {
-			return nil, false, nil
-		}
-		if lerr != nil {
-			return nil, false, lerr
-		}
-		n = latest
-	}
-	entry, err := idx.Lookup(name, n)
-	if errors.Is(err, sync.ErrNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	ref := typeref.TypeRef{Name: name, Version: n}
-	fetched, err := sync.FetchFromIndex(ctx, client, entry, ref)
-	if errors.Is(err, sync.ErrNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
+	fetched, n, found, err := fetchIndexIngot(ctx, client, indexURL, name, version, idxCache)
+	if err != nil || !found {
+		return nil, found, err
 	}
 	src, err = unpackTemplateSource(fetched, name, n, fmt.Sprintf("ingot %s (registry %q)", ingot.FileName(name, n), regName))
 	if err != nil {
 		return nil, false, err
 	}
 	return src, true, nil
+}
+
+// fetchIndexIngot resolves name@version against an index registry's catalog
+// (version 0 selects the highest published) and fetches the artifact,
+// verified against the catalog hash. found is false when the type (or the
+// requested version) is absent from the catalog, so the caller falls through
+// to the next registry; a broken index or a hash mismatch is a hard error.
+// Shared by smith new (which renders the ingot's template) and smith fork
+// (which copies the whole tree).
+func fetchIndexIngot(ctx context.Context, client *http.Client, indexURL, name string, version int, idxCache map[string]*sync.RegistryIndex) (fetched *sync.FetchedType, n int, found bool, err error) {
+	idx, ok := idxCache[indexURL]
+	if !ok {
+		idx, err = sync.FetchIndex(ctx, client, indexURL)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		idxCache[indexURL] = idx
+	}
+	n = version
+	if n == 0 {
+		latest, lerr := latestIndexVersion(idx, name)
+		if errors.Is(lerr, sync.ErrNotFound) {
+			return nil, 0, false, nil
+		}
+		if lerr != nil {
+			return nil, 0, false, lerr
+		}
+		n = latest
+	}
+	entry, err := idx.Lookup(name, n)
+	if errors.Is(err, sync.ErrNotFound) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	fetched, err = sync.FetchFromIndex(ctx, client, entry, typeref.TypeRef{Name: name, Version: n})
+	if errors.Is(err, sync.ErrNotFound) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	return fetched, n, true, nil
 }
 
 // latestIndexVersion picks the highest published version of a type in an
@@ -387,33 +399,13 @@ func latestIndexVersion(idx *sync.RegistryIndex, name string) (int, error) {
 	return latest, nil
 }
 
-// gitTemplateSource resolves the template inside an ingot published to a
-// git registry: the version comes from the type's published
-// project-type.json (main-is-truth) unless --version pins one, then the
-// ingot and its sidecar are fetched and verified the way smith sync does.
-// found is false when the registry does not hold the type (or version).
+// gitTemplateSource resolves the template inside an ingot published to a git
+// registry via fetchGitIngot and unpacks it. found is false when the registry
+// does not hold the type (or version).
 func gitTemplateSource(ctx context.Context, client *http.Client, regName, gitURL, name string, version int) (src *templateSource, found bool, err error) {
-	base, err := rawBaseURL(gitURL)
-	if err != nil {
-		return nil, false, fmt.Errorf("registry %q: %w", regName, err)
-	}
-	n := version
-	if n == 0 {
-		n, err = sync.FetchProjectTypeVersion(ctx, client, base, name)
-		if errors.Is(err, sync.ErrNotFound) {
-			return nil, false, nil
-		}
-		if err != nil {
-			return nil, false, err
-		}
-	}
-	ref := typeref.TypeRef{Name: name, Version: n}
-	fetched, err := sync.Fetch(ctx, client, base, ref)
-	if errors.Is(err, sync.ErrNotFound) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
+	fetched, n, found, err := fetchGitIngot(ctx, client, regName, gitURL, name, version)
+	if err != nil || !found {
+		return nil, found, err
 	}
 	src, err = unpackTemplateSource(fetched, name, n, fmt.Sprintf("ingot %s (registry %q)", ingot.FileName(name, n), regName))
 	if err != nil {
@@ -422,17 +414,44 @@ func gitTemplateSource(ctx context.Context, client *http.Client, regName, gitURL
 	return src, true, nil
 }
 
+// fetchGitIngot resolves and fetches the ingot for name@version from a git
+// registry: the version comes from the type's published project-type.json
+// (main-is-truth) unless version pins one, then the ingot and its sidecar are
+// fetched and verified the way smith sync does. found is false when the
+// registry does not hold the type (or version). Shared by smith new and
+// smith fork.
+func fetchGitIngot(ctx context.Context, client *http.Client, regName, gitURL, name string, version int) (fetched *sync.FetchedType, n int, found bool, err error) {
+	base, err := rawBaseURL(gitURL)
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("registry %q: %w", regName, err)
+	}
+	n = version
+	if n == 0 {
+		n, err = sync.FetchProjectTypeVersion(ctx, client, base, name)
+		if errors.Is(err, sync.ErrNotFound) {
+			return nil, 0, false, nil
+		}
+		if err != nil {
+			return nil, 0, false, err
+		}
+	}
+	fetched, err = sync.Fetch(ctx, client, base, typeref.TypeRef{Name: name, Version: n})
+	if errors.Is(err, sync.ErrNotFound) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	return fetched, n, true, nil
+}
+
 // unpackTemplateSource unpacks a fetched, hash-verified ingot into a temp
 // dir and returns its template/ tree as the render source. An ingot that
 // cannot be unpacked, or carries no template, is a hard error.
 func unpackTemplateSource(fetched *sync.FetchedType, name string, version int, desc string) (*templateSource, error) {
-	tmp, err := os.MkdirTemp("", "smith-new-*")
+	tmp, err := unpackIngot(fetched, name, version)
 	if err != nil {
 		return nil, fmt.Errorf("smith new: %w", err)
-	}
-	if err := ingot.Unpack(fetched.Content, tmp); err != nil {
-		os.RemoveAll(tmp)
-		return nil, fmt.Errorf("smith new: unpacking %s: %w", ingot.FileName(name, version), err)
 	}
 	vdir := filepath.Join(tmp, "template")
 	if info, err := os.Stat(filepath.Join(vdir, jig.TemplateDirName)); err != nil || !info.IsDir() {
@@ -444,6 +463,21 @@ func unpackTemplateSource(fetched *sync.FetchedType, name string, version int, d
 		desc:    desc,
 		cleanup: func() { os.RemoveAll(tmp) },
 	}, nil
+}
+
+// unpackIngot unpacks a fetched, hash-verified ingot into a temp dir and
+// returns the tree root; the caller owns cleanup. Shared by smith new (which
+// renders the tree's template/) and smith fork (which copies the tree whole).
+func unpackIngot(fetched *sync.FetchedType, name string, version int) (string, error) {
+	tmp, err := os.MkdirTemp("", "smith-new-*")
+	if err != nil {
+		return "", err
+	}
+	if err := ingot.Unpack(fetched.Content, tmp); err != nil {
+		os.RemoveAll(tmp)
+		return "", fmt.Errorf("unpacking %s: %w", ingot.FileName(name, version), err)
+	}
+	return tmp, nil
 }
 
 // resolveTypeVersion picks the type version to read under typesAbs/<name>.

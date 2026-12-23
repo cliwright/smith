@@ -16,6 +16,20 @@ the `smith/std/type` template into the `types/` root as a registry-layout tree
 `project-type.json` agrees with where it landed. `types/` is added to
 `workspace.project_roots` if needed.
 
+To start from a type that already exists instead of a blank skeleton, fork
+it — the published ingot is the complete type source, so fork fetches and
+unpacks it whole into the local registry:
+
+```sh
+smith fork python/astral/lib                      # shadow: same name, local tree wins
+smith fork python/astral/lib --as python/acme/lib # rename: new lineage, version resets to 1
+smith fork python/astral/lib --version 1          # pin an older published version
+```
+
+The shadow form is the patch-upstream workflow — local registries resolve
+first, so the repo builds against your copy. The landed tree is validated and
+its `scripts/` printed for review: a local type is trusted implicitly.
+
 You can also create the tree by hand — a type is just a directory that
 looks like this:
 

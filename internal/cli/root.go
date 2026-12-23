@@ -25,8 +25,8 @@ func newRootCmd(version string) *cobra.Command {
 		Short: "Smith — a language-agnostic monorepo build tool",
 		Long: `Smith is a build tool for monorepos.
 
-Repo-level commands work on the repository as a whole (init, new, sync,
-types, trust, doctor, tree, list, clean); "run" executes targets with a
+Repo-level commands work on the repository as a whole (init, new, fork,
+sync, types, trust, doctor, tree, list, clean); "run" executes targets with a
 closed word-count grammar — see "smith run --help". "tree", "list", and
 "help" walk the repo level by level, and "tree <namespace> <project>
 [--downstream]" shows a project's dependency graph in either direction;
@@ -49,6 +49,7 @@ closed word-count grammar — see "smith run --help". "tree", "list", and
 	root.AddCommand(
 		newInitCmd(),
 		newNewCmd(),
+		newForkCmd(),
 		newSyncCmd(),
 		newTypesCmd(),
 		newTrustCmd(),
