@@ -22,6 +22,7 @@ import (
 
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/dotenv"
+	"github.com/cliwright/smith/internal/manifest"
 	"github.com/cliwright/smith/internal/projecttype"
 	"github.com/cliwright/smith/internal/targetrun"
 )
@@ -169,9 +170,9 @@ func (rc *repoContext) printRepoContext(cmd *cobra.Command) error {
 }
 
 // printProjectContext prints one project's annotated effective
-// environment.
+// environment, plus any required.env misses after the listing.
 func (rc *repoContext) printProjectContext(cmd *cobra.Command, p discovery.Project, header bool) error {
-	entries, err := rc.projectEnvEntries(cmd, p)
+	entries, missing, err := rc.projectEnvEntries(cmd, p)
 	if err != nil {
 		return err
 	}
@@ -180,6 +181,16 @@ func (rc *repoContext) printProjectContext(cmd *cobra.Command, p discovery.Proje
 		fmt.Fprintf(out, "# %s (%s)\n", p.Ref(), p.Manifest.Types.String())
 	}
 	printEntries(out, entries)
+	if len(missing) > 0 {
+		fmt.Fprintln(out, "# missing required environment:")
+		for _, e := range missing {
+			line := "#   $" + e.Name + " (required by smith.yml)"
+			if e.Description != "" {
+				line += " — " + e.Description
+			}
+			fmt.Fprintln(out, line)
+		}
+	}
 	return nil
 }
 
@@ -191,23 +202,29 @@ func (rc *repoContext) printProjectContext(cmd *cobra.Command, p discovery.Proje
 // value. Attachment-aware: synthetic repo-dir projects skip the project
 // dotenv level. The dotenv error policy matches a real run, including the
 // no-overlay-anywhere error.
-func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project) ([]envEntry, error) {
+//
+// The second return lists the manifest's required.env entries the outside
+// world does not provide (shell environment or the dotenv layers — the same
+// satisfaction rule as the run preflight, so what context annotates is what
+// a run would reject). Type and manifest environment entries never satisfy
+// a requirement: anything config can set, config should just set.
+func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project) ([]envEntry, []manifest.RequiredEnv, error) {
 	env, origin, err := rc.resolveEnvOrigin(cmd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rt, err := rc.typeFor(p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	absRoot, err := filepath.Abs(rc.repoRoot)
 	if err != nil {
-		return nil, fmt.Errorf("resolving repo root: %w", err)
+		return nil, nil, fmt.Errorf("resolving repo root: %w", err)
 	}
 
 	mergedParams, _, err := targetrun.ResolveParams(absRoot, p, rt, rc.cliArgs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The rendering context for type/manifest environment values mirrors a
 	// run: merged params plus the computed vars, with SMITH_TYPE_DIR bound
@@ -234,6 +251,14 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 		return out, nil
 	}
 
+	// provided tracks what the outside world supplies — the shell
+	// environment plus the dotenv layers — for the required.env annotation.
+	provided := map[string]bool{}
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		provided[key] = true
+	}
+
 	effective := map[string]envEntry{}
 	set := func(key, value, source string) {
 		effective[key] = envEntry{kv: key + "=" + value, source: source}
@@ -248,12 +273,13 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 	if rc.cfg.Dotenv {
 		layers, err := dotenv.LoadStack(absRoot, env)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		overlays += dotenv.Overlays(layers)
 		for _, layer := range layers {
 			source := relPath(absRoot, layer.Path)
 			for key, value := range layer.Vars {
+				provided[key] = true
 				set(key, value, source)
 			}
 		}
@@ -262,24 +288,25 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 		dir := filepath.Join(absRoot, filepath.FromSlash(p.Dir))
 		layers, err := dotenv.LoadStack(dir, env)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		overlays += dotenv.Overlays(layers)
 		for _, layer := range layers {
 			source := relPath(absRoot, layer.Path)
 			for key, value := range layer.Vars {
+				provided[key] = true
 				set(key, value, source)
 			}
 		}
 	}
 	if env != "" && (rc.cfg.Dotenv || projEnabled) && overlays == 0 {
-		return nil, dotenv.NoOverlayError(env)
+		return nil, nil, dotenv.NoOverlayError(env)
 	}
 
 	for _, t := range rt.Types {
 		typeEnv, err := renderEnv(t.Environment, contextFor(t))
 		if err != nil {
-			return nil, fmt.Errorf("type %s environment: %w", refOf(t), err)
+			return nil, nil, fmt.Errorf("type %s environment: %w", refOf(t), err)
 		}
 		typeSource := fmt.Sprintf("type %s environment", refOf(t))
 		for _, key := range sortedEnvKeys(typeEnv) {
@@ -288,7 +315,7 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 	}
 	manifestEnv, err := renderEnv(p.Manifest.Environment, contextFor(rt.Types[0]))
 	if err != nil {
-		return nil, fmt.Errorf("manifest environment: %w", err)
+		return nil, nil, fmt.Errorf("manifest environment: %w", err)
 	}
 	for _, key := range sortedEnvKeys(manifestEnv) {
 		set(key, manifestEnv[key], "manifest environment")
@@ -309,7 +336,13 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 	for _, key := range keys {
 		entries = append(entries, effective[key])
 	}
-	return entries, nil
+	var missing []manifest.RequiredEnv
+	for _, e := range p.Manifest.Required.Env {
+		if !provided[e.Name] {
+			missing = append(missing, e)
+		}
+	}
+	return entries, missing, nil
 }
 
 // printEntries writes entries as aligned, source-annotated KEY=VALUE lines.

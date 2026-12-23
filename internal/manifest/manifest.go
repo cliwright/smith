@@ -71,8 +71,90 @@ type Manifest struct {
 	// targets. Excluding an undeclared target, or one a kept target
 	// requires via the type's target wiring, is a hard error.
 	Exclude []string `json:"exclude,omitempty" yaml:"exclude,omitempty"`
+	// Required declares what the outside world must provide for this
+	// project's targets to run — today: environment variables (env). See
+	// ADR 0005.
+	Required Required `json:"required,omitempty" yaml:"required,omitempty"`
 
 	node *yaml.Node
+}
+
+// Required is the manifest's required: block — what the outside world must
+// provide for the project's targets to run. A base key so future
+// requirement kinds (services, files, …) slot in without a schema break.
+type Required struct {
+	// Env lists environment variables that must be present (shell or
+	// dotenv) before any of the project's targets run.
+	Env []RequiredEnv `json:"env,omitempty" yaml:"env,omitempty"`
+}
+
+// IsZero lets yaml.v3 omit an empty required: block on Save.
+func (r Required) IsZero() bool { return len(r.Env) == 0 }
+
+// UnmarshalYAML decodes the required: block and rejects duplicate env var
+// names.
+func (r *Required) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		Env []RequiredEnv `yaml:"env"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return fmt.Errorf("required: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, e := range raw.Env {
+		if seen[e.Name] {
+			return fmt.Errorf("required: duplicate env var %q", e.Name)
+		}
+		seen[e.Name] = true
+	}
+	r.Env = raw.Env
+	return nil
+}
+
+// RequiredEnv is one required environment variable: the bare string form
+// ("- AIRFLOW_FERNET_KEY") and the described mapping form (name plus
+// description) both decode into this type; an entry with no description
+// marshals back as the bare form.
+type RequiredEnv struct {
+	Name        string `json:"name" yaml:"name"`
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+}
+
+// UnmarshalYAML accepts either the bare name scalar or the described
+// mapping form.
+func (r *RequiredEnv) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		if value.Tag != "!!str" {
+			return fmt.Errorf("required env entries must be variable names or name/description mappings, got %s", value.ShortTag())
+		}
+		r.Name = value.Value
+		return nil
+	}
+	var raw struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description,omitempty"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return fmt.Errorf("required env entry: %w", err)
+	}
+	r.Name = raw.Name
+	r.Description = raw.Description
+	return nil
+}
+
+// MarshalYAML emits the bare string form when the entry carries no
+// description, and the described mapping form otherwise.
+func (r RequiredEnv) MarshalYAML() (any, error) {
+	if r.Description == "" {
+		return r.Name, nil
+	}
+	return struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description,omitempty"`
+	}{
+		Name:        r.Name,
+		Description: r.Description,
+	}, nil
 }
 
 // Include is one entry of the include map: a type ref plus overrides scoped

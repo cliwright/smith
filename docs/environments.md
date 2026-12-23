@@ -119,6 +119,32 @@ Parsing is strict, on purpose:
 These checks run up front for the whole plan, so a bad file fails the run
 before half your projects have built.
 
+## Requiring variables: `required.env`
+
+A project can declare environment variables the outside world must provide
+before any of its targets run — secrets, per-machine config, variables the
+underlying tooling (a docker bake file, a deploy script) consumes:
+
+```yaml
+# images/airflow/smith.yml
+required:
+  env:
+    - AIRFLOW_FERNET_KEY
+    - name: BAKE_GIT_SHA
+      description: used by the bake file for image tagging
+```
+
+The check runs at preflight, after the dotenv load, against what the
+outside world provides — your shell (CI included, layer 1 of the chain)
+plus the dotenv layers. Type and manifest `environment` entries never
+satisfy a requirement: anything config can set, config should just set. A
+set-but-empty variable counts as provided. Every miss across the run's
+closure aggregates into one error before any step executes.
+
+The declaration doubles as documentation: the vars appear in
+`smith help <ns> <name>`, `smith doctor` reports them set or missing per
+project, and `smith context` annotates misses in its resolved view.
+
 ## Inspecting the result: `context`
 
 `smith context` shows the environment a run would use, without running

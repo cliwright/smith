@@ -170,6 +170,37 @@
       "description": "Where this project's target steps execute: its project directory or the repository root. Overrides the type's working_dir — exactly these two values, no arbitrary paths. Omit to inherit the type's setting (project when the type omits it).",
       "type": "string",
       "enum": ["project", "repo"]
+    },
+    "required": {
+      "description": "What the outside world must provide for this project's targets to run. A base key so future requirement kinds (services, files, ...) slot in without a schema break.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "description": "Environment variables the outside world must provide — the shell environment or dotenv files — checked before any of the project's targets run (missing vars are a hard error aggregating all misses). Bare form: just the variable name. Described form: the name plus documentation shown in help, doctor, and the missing-var error. Type and manifest environment entries do not satisfy a requirement; a set-but-empty variable counts as provided.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "description": "Bare form: just the variable name.",
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              {
+                "description": "Described form: the name plus documentation.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+                  "description": { "type": "string", "maxLength": 80 }
+                }
+              }
+            ]
+          }
+        }
+      }
     }
   }
 }

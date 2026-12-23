@@ -20,6 +20,7 @@ import (
 	"github.com/cliwright/smith/internal/cache"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/dotenv"
+	"github.com/cliwright/smith/internal/manifest"
 	"github.com/cliwright/smith/internal/projecttype"
 	"github.com/cliwright/smith/internal/runner"
 	"github.com/cliwright/smith/internal/term"
@@ -455,11 +456,18 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 // PrepareDotenv loads the dotenv layers for everything the plan will run and
 // caches them for stepEnv, failing loudly before any step runs. Per enabled
 // level — the repo (dotenv: in .smith/repo.yml) and then each involved
-// project (dotenv: in its smith.yml) — the base file dotenv/.env must exist
-// and merges with the selected environment's overlay dotenv/.<env>.env, which
-// wins per key within that level. A level that did not opt in contributes
-// nothing. When an environment is selected but no overlay exists at any
-// enabled level, that is a hard error — the selector promised a file.
+// project (dotenv: in its smith.yml) — the files dotenv/.env and the selected
+// environment's overlay dotenv/.<env>.env load when present (missing files
+// are skipped, never an error — ADR 0004), the overlay winning per key within
+// that level. A level that did not opt in contributes nothing. When an
+// environment is selected but no overlay exists at any enabled level, that is
+// a hard error — the selector promised a file.
+//
+// With the layers loaded, PrepareDotenv also verifies each involved project's
+// required.env (ADR 0005): every variable the manifest requires must be
+// provided by the outside world — the shell environment or the dotenv layers
+// — so dotenv files can satisfy requirements; all misses aggregate into one
+// error before anything builds.
 func (p *Plan) PrepareDotenv(repoRoot string) error {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
@@ -522,7 +530,63 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 	if p.SmithEnv != "" && enabled && overlays == 0 {
 		return dotenv.NoOverlayError(p.SmithEnv)
 	}
-	return nil
+	return p.checkRequiredEnv(names)
+}
+
+// checkRequiredEnv verifies that every environment variable an involved
+// project's manifest requires (required.env) is provided by the outside
+// world: the shell environment plus the dotenv layers loaded above (repo,
+// then project — per project). Runs after the dotenv load so dotenv files
+// can satisfy requirements; smith's own config layers (type and manifest
+// environment) never satisfy one — anything config can set, config should
+// just set. All misses aggregate into one error naming project, variable,
+// and description. names is the sorted involved-project list PrepareDotenv
+// already computed.
+func (p *Plan) checkRequiredEnv(names []string) error {
+	var misses []string
+	for _, name := range names {
+		required := p.projects[name].Manifest.Required.Env
+		if len(required) == 0 {
+			continue
+		}
+		for _, e := range requiredEnvMissing(required, p.dotenvRepo, p.dotenvProjects[name]) {
+			line := fmt.Sprintf("  %s (smith.yml) requires $%s", name, e.Name)
+			if e.Description != "" {
+				line += " — " + e.Description
+			}
+			misses = append(misses, line)
+		}
+	}
+	if len(misses) == 0 {
+		return nil
+	}
+	return fmt.Errorf("missing required environment:\n%s\nset these in a dotenv file or your shell/CI environment",
+		strings.Join(misses, "\n"))
+}
+
+// requiredEnvMissing returns the required entries not provided by the shell
+// environment or any of the given dotenv layer entry lists (sorted KEY=VALUE
+// strings, as cached by loadLevel). A set-but-empty variable counts as
+// provided.
+func requiredEnvMissing(required []manifest.RequiredEnv, layers ...[]string) []manifest.RequiredEnv {
+	provided := map[string]bool{}
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		provided[key] = true
+	}
+	for _, entries := range layers {
+		for _, entry := range entries {
+			key, _, _ := strings.Cut(entry, "=")
+			provided[key] = true
+		}
+	}
+	var missing []manifest.RequiredEnv
+	for _, e := range required {
+		if !provided[e.Name] {
+			missing = append(missing, e)
+		}
+	}
+	return missing
 }
 
 // Stats is what one Execute did: how many nodes ran their steps, how many

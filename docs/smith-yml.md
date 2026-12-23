@@ -133,6 +133,34 @@ work. Manifest values beat type values; see
 directory next to the manifest. See
 [Environments](environments.md#the-env-integration-dotenv).
 
+## required
+
+`required` declares what the outside world must provide for this project's
+targets to run — today: environment variables. The check runs at preflight,
+after dotenv loading and before any step: a variable must come from your
+shell (CI included) or a dotenv file. Type and manifest `environment`
+entries never satisfy a requirement — anything config can set, config
+should just set. A missing variable fails the whole run with an aggregated
+error naming the project, the variable, and its description.
+
+```yaml
+required:
+  env:
+    - AIRFLOW_FERNET_KEY                  # bare form
+    - name: BAKE_GIT_SHA                  # described form
+      description: used by the bake file for image tagging
+```
+
+Use it for variables the tooling a target invokes consumes — a docker bake
+file's vars, a deploy token — especially when the type stays generic and
+the need is project-specific. The vars surface in
+`smith help <ns> <name>` (documentation), `smith doctor` (set/missing
+status), and `smith context` (misses annotated).
+
+A required variable is not part of a target's dirty-cache key; if changing
+it should rebuild, list the file carrying it (e.g. `dotenv/.env`) in the
+target's `inputs` — see [Project types](project-types.md).
+
 ## working_dir
 
 Type steps run in the project directory by default. Set `working_dir: repo` to run them from the repo root instead — for example, an image project

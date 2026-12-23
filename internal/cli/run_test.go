@@ -72,6 +72,7 @@ type manifestSpec struct {
 	includes map[string]includeSpec // namespace → attached capability type
 	desc     string                 // optional description: line, rendered when set
 	exclude  []string               // smith.yml exclude: targets the project declines
+	required []manifest.RequiredEnv // smith.yml required.env entries
 }
 
 // includeSpec is one fixture include entry: the type ref plus scoped
@@ -316,6 +317,16 @@ func renderManifest(spec manifestSpec) string {
 	}
 	if len(spec.exclude) > 0 {
 		fmt.Fprintf(&b, "exclude: [%s]\n", strings.Join(spec.exclude, ", "))
+	}
+	if len(spec.required) > 0 {
+		b.WriteString("required:\n  env:\n")
+		for _, e := range spec.required {
+			if e.Description == "" {
+				fmt.Fprintf(&b, "    - %s\n", e.Name)
+				continue
+			}
+			fmt.Fprintf(&b, "    - name: %s\n      description: %q\n", e.Name, e.Description)
+		}
 	}
 	if len(spec.deps) > 0 {
 		b.WriteString("depends_on:\n")

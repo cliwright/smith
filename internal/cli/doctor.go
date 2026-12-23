@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cliwright/smith/internal/discovery"
+	"github.com/cliwright/smith/internal/dotenv"
 	"github.com/cliwright/smith/internal/manifest"
 	"github.com/cliwright/smith/internal/projecttype"
 	"github.com/cliwright/smith/internal/targetrun"
@@ -54,6 +56,10 @@ A type that cannot be loaded (not installed, hash mismatch) is reported as a
 finding — "run smith sync" — and the check continues with the rest; an
 untrusted or stale type is a finding too (see "smith trust").
 SMITH_AUTO_TRUST=1 is reported when active — it bypasses the trust model.
+
+Manifests' required.env is checked against the outside world (shell plus
+dotenv layers, under the selected environment) and reported per project —
+exactly what a run would reject at preflight.
 
 Exits non-zero when anything is missing or any finding was reported.`,
 		Args:         cobra.NoArgs,
@@ -167,7 +173,98 @@ func runDoctor(cmd *cobra.Command) error {
 	if trust.Bypassed() {
 		fmt.Fprintln(out, "SMITH_AUTO_TRUST=1 — trust model bypassed")
 	}
-	return reportDoctor(out, term.For(out), needers, probes, warnings)
+	envFindings, envWarnings := doctorEnvFindings(rc, cmd)
+	warnings = append(warnings, envWarnings...)
+	return reportDoctor(out, term.For(out), needers, probes, warnings, envFindings)
+}
+
+// envFinding is doctor's live status for one manifest-required environment
+// variable: whether the outside world (shell + dotenv layers) provides it
+// for that project.
+type envFinding struct {
+	ok      bool
+	name    string
+	project string
+	desc    string
+}
+
+// doctorEnvFindings checks every project's required.env against the outside
+// world: the shell environment plus the dotenv layers each level opts into
+// (repo, then project), under the resolved environment selector. The
+// satisfaction rule matches the run preflight (ADR 0005), so doctor reports
+// exactly what a run would reject. An unloadable dotenv file or an
+// unresolvable selector degrades to a warning, matching doctor's
+// never-block posture. Findings sort by project, then variable.
+func doctorEnvFindings(rc *repoContext, cmd *cobra.Command) (findings []envFinding, warnings []string) {
+	needed := false
+	for _, p := range rc.projects {
+		if len(p.Manifest.Required.Env) > 0 {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return nil, nil
+	}
+
+	env, _, err := rc.resolveEnvOrigin(cmd)
+	if err != nil {
+		warnings = append(warnings, fmt.Sprintf("cannot resolve the environment selector: %v", err))
+	}
+	absRoot, err := filepath.Abs(rc.repoRoot)
+	if err != nil {
+		return nil, append(warnings, fmt.Sprintf("resolving repo root: %v", err))
+	}
+
+	providedRepo := map[string]bool{}
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		providedRepo[key] = true
+	}
+	if rc.cfg.Dotenv {
+		layers, err := dotenv.LoadStack(absRoot, env)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("repo dotenv: %v", err))
+		} else {
+			markLayerKeys(providedRepo, layers)
+		}
+	}
+
+	for _, p := range rc.projects {
+		if len(p.Manifest.Required.Env) == 0 {
+			continue
+		}
+		provided := providedRepo
+		if p.Manifest.Dotenv && p.Dir != "." {
+			project := maps.Clone(providedRepo)
+			layers, err := dotenv.LoadStack(filepath.Join(absRoot, filepath.FromSlash(p.Dir)), env)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s dotenv: %v", p.Ref(), err))
+			} else {
+				markLayerKeys(project, layers)
+			}
+			provided = project
+		}
+		for _, e := range p.Manifest.Required.Env {
+			findings = append(findings, envFinding{ok: provided[e.Name], name: e.Name, project: p.Ref(), desc: e.Description})
+		}
+	}
+	sort.Slice(findings, func(i, j int) bool {
+		if findings[i].project != findings[j].project {
+			return findings[i].project < findings[j].project
+		}
+		return findings[i].name < findings[j].name
+	})
+	return findings, warnings
+}
+
+// markLayerKeys records every key a dotenv stack sets.
+func markLayerKeys(provided map[string]bool, layers []dotenv.Layer) {
+	for _, layer := range layers {
+		for key := range layer.Vars {
+			provided[key] = true
+		}
+	}
 }
 
 // refsLabel names manifest type refs for messages: "type a@1" for one ref,
@@ -275,11 +372,12 @@ func probeDir(repoRoot string, p discovery.Project, t *projecttype.ProjectType) 
 
 // reportDoctor probes every required tool and prints the findings as an
 // aligned table: ✓ rows with the parsed version, ✗ rows for missing tools,
-// each annotated with its (capped) consumer list. Then a "warnings:"
-// section for unloadable types and trust findings, and a summary line.
-// Returns errUnhealthy when anything is missing or any warning was
-// collected.
-func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeeder, probes map[string]toolProbe, warnings []string) error {
+// each annotated with its (capped) consumer list. Then an "environment:"
+// section for manifest-required env vars (✓/✗ per project, with the var's
+// description), a "warnings:" section for unloadable types and trust
+// findings, and a summary line. Returns errUnhealthy when anything is
+// missing or any warning was collected.
+func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeeder, probes map[string]toolProbe, warnings []string, envFindings []envFinding) error {
 	tools := make([]string, 0, len(needers))
 	for tool := range needers {
 		tools = append(tools, tool)
@@ -345,6 +443,29 @@ func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeed
 			style.Dim("("+formatConsumers(r.consumers)+")"))
 	}
 
+	envMissing := 0
+	if len(envFindings) > 0 {
+		fmt.Fprintf(out, "\n%s\n", style.Bold("environment:"))
+		envWidth := 0
+		for _, f := range envFindings {
+			if len(f.name) > envWidth {
+				envWidth = len(f.name)
+			}
+		}
+		for _, f := range envFindings {
+			marker := style.Green("✓")
+			if !f.ok {
+				marker = style.BoldRed("✗")
+				envMissing++
+			}
+			line := fmt.Sprintf("  %s %-*s  %s", marker, envWidth, f.name, style.Dim("("+f.project+")"))
+			if f.desc != "" {
+				line += " " + style.Dim("— "+f.desc)
+			}
+			fmt.Fprintln(out, line)
+		}
+	}
+
 	if len(warnings) > 0 {
 		fmt.Fprintf(out, "\n%s\n", style.Bold("warnings:"))
 		for _, warning := range warnings {
@@ -353,12 +474,15 @@ func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeed
 	}
 
 	summary := fmt.Sprintf("doctor: %d ok, %d missing", len(rows)-missing, missing)
+	if envMissing > 0 {
+		summary += fmt.Sprintf(", %d env var(s) missing", envMissing)
+	}
 	if len(warnings) > 0 {
 		summary += fmt.Sprintf(", %d warning(s)", len(warnings))
 	}
 	fmt.Fprintf(out, "\n%s\n", style.Dim(summary))
 
-	if missing > 0 || len(warnings) > 0 {
+	if missing > 0 || envMissing > 0 || len(warnings) > 0 {
 		return errUnhealthy
 	}
 	return nil
