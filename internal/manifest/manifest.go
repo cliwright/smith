@@ -71,6 +71,12 @@ type Manifest struct {
 	// targets. Excluding an undeclared target, or one a kept target
 	// requires via the type's target wiring, is a hard error.
 	Exclude []string `json:"exclude,omitempty" yaml:"exclude,omitempty"`
+	// Cache overrides dirty caching per target ref (plain name, or
+	// <namespace>.<target> for include targets): setting a target to false
+	// disables skipping and cache recording for it in this project (its
+	// closure hash still feeds dependents). Omitting a key — or setting it to
+	// true — leaves the type's default (cacheable only with inputs).
+	Cache map[string]bool `json:"cache,omitempty" yaml:"cache,omitempty"`
 	// Required declares what the outside world must provide for this
 	// project's targets to run — today: environment variables (env). See
 	// ADR 0005.

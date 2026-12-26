@@ -53,3 +53,44 @@ func TestTargetInputsRoundtrip(t *testing.T) {
 		t.Errorf("roundtrip inputs = %v", back2.Inputs)
 	}
 }
+
+// TestTargetGeneratesRoundtrip: generates decodes and marshals with the
+// described form, and forces the object form even without inputs/description.
+func TestTargetGeneratesRoundtrip(t *testing.T) {
+	var target Target
+	err := json.Unmarshal([]byte(`{"steps": ["go build -o dist/app ."], "inputs": ["*.go"], "generates": ["dist/app"]}`), &target)
+	if err != nil {
+		t.Fatalf("unmarshal generates: %v", err)
+	}
+	if len(target.Generates) != 1 || target.Generates[0] != "dist/app" {
+		t.Fatalf("Generates = %v", target.Generates)
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		t.Fatalf("marshal generates: %v", err)
+	}
+	var back Target
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatalf("re-unmarshal generates: %v", err)
+	}
+	if len(back.Generates) != 1 || back.Generates[0] != "dist/app" {
+		t.Errorf("roundtrip Generates = %v", back.Generates)
+	}
+
+	onlyOut := Target{Steps: []string{"make"}, Generates: []string{"out/**"}}
+	data, err = json.Marshal(onlyOut)
+	if err != nil {
+		t.Fatalf("marshal onlyOut: %v", err)
+	}
+	if string(data) == `["make"]` {
+		t.Error("generates-only target marshaled to bare array")
+	}
+
+	// Unmarshaling a bare array over an existing described target resets extras.
+	if err := json.Unmarshal([]byte(`["echo hi"]`), &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Generates != nil || back.Inputs != nil || back.Description != "" {
+		t.Errorf("bare unmarshal left stale extras: %+v", back)
+	}
+}

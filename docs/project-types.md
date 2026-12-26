@@ -74,7 +74,7 @@ Field by field:
 | `capabilities` | no | Tags from a closed list (`buildable`, `testable`, `lintable`, `formattable`, `runnable`, `packageable`, `validatable`, `planable`, `applicable`, `deployable`). Informational today. |
 | `tools` | yes | Executables the type's steps need. Checked by `smith doctor`; at least one. Each entry is a bare name (doctor probes `<name> --version`) or an object with `name`, an optional `command` override, and an optional `version_pattern` regex (first capture group, or whole match, is the reported version). When `command` starts with a different executable (`uv run zensical --version`), the probe itself is the existence check. |
 | `working_dir` | no | `project` (default) or `repo` — where steps run. A manifest may override it. |
-| `targets` | yes | At least one. Each target is a steps array, or an object with `description` (up to 80 chars), `steps`, and `inputs`. |
+| `targets` | yes | At least one. Each target is a steps array, or an object with `description` (up to 80 chars), `steps`, `inputs`, and `generates`. |
 | `depends_on` | no | Target wiring inside this type: `"test": ["build"]` runs `build` before `test`. Target names must exist in this type. |
 | `params` | yes* | Parameters a project may set. Each has a required `default` and an optional `description`. |
 | `environment` | no | Variables exported to steps. Values are templates. |
@@ -94,6 +94,19 @@ are unchanged since its last successful run is skipped (marked `(cached)`).
 A target with no `inputs` is never cached — always dirty — so
 side-effecting targets (deploy, publish, open) simply omit them. `--force`
 (`-f`) bypasses the cache for a run; `smith clean` wipes `.smith/cache`.
+
+A target's `generates` optionally declares the artifacts it produces (also
+glob patterns relative to the project directory, even when
+`working_dir: repo`), e.g. `["dist/app"]`. For targets with `generates`, a
+cache hit also requires every `generates` pattern to still match at least
+one file and their combined content hash to match what was recorded — so
+deleting `dist/`, running `git clean`, or editing an output file triggers a
+rebuild instead of a stale skip. Keep `generates` globs narrow and disjoint
+from `inputs` (outputs matching `inputs` would dirty the target every run).
+Targets without durable output artifacts (`test`, `lint`, …) omit
+`generates` and skip on the closure hash alone. A project can opt individual
+targets out of caching in `smith.yml` via `cache: {<target>: false}` (see
+[smith.yml](smith-yml.md#cache)).
 Details: `docs/specs/features/dirty-caching.md` in the cliwright repo.
 
 ## Templating

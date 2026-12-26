@@ -84,7 +84,7 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 |---|---|
 | `--env <name>` | Select the environment. Beats `$SMITH_ENV` and `smith_env.default`. |
 | `--parallel N` | Accepted for future use; today Smith warns and runs serially. Long form only. |
-| `--force`, `-f` | Bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache). On `smith sync` the flag is a local flag — clean-slate re-fetch — and shadows this meaning. |
+| `--force`, `-f` | Bypass the dirty cache: run every target even when its inputs are unchanged and its `generates` outputs still exist (successful runs still refresh the cache). On `smith sync` the flag is a local flag — clean-slate re-fetch — and shadows this meaning. |
 | `--silent` | Suppress the `$ command` echo of each step; headers, status lines, and step output are unaffected. |
 
 ## Run output

@@ -3,6 +3,7 @@ package manifest
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -318,6 +319,40 @@ func TestLoadExclude(t *testing.T) {
 	}
 	if !slices.Equal(m.Exclude, []string{"publish", "db.seed"}) {
 		t.Errorf("Exclude = %v, want [publish db.seed]", m.Exclude)
+	}
+}
+
+func TestLoadCacheOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "smith.yml")
+	yaml := "version: 1\nname: demo\ntype: python/astral/lib@1\ncache:\n  build: false\n  docker.build: true\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if m.Cache["build"] || !m.Cache["docker.build"] {
+		t.Errorf("Cache = %v, want map[build:false docker.build:true]", m.Cache)
+	}
+	saved := filepath.Join(t.TempDir(), "smith.yml")
+	if err := Save(saved, m); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	m2, err := Load(saved)
+	if err != nil {
+		t.Fatalf("re-Load saved: %v", err)
+	}
+	if !reflect.DeepEqual(m.Cache, m2.Cache) {
+		t.Errorf("saved Cache = %v, want %v", m2.Cache, m.Cache)
+	}
+
+	// Non-boolean values fail schema validation.
+	if err := os.WriteFile(path, []byte("version: 1\nname: demo\ntype: python/astral/lib@1\ncache:\n  build: nope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Error("cache: {build: nope}: want schema error, got nil")
 	}
 }
 

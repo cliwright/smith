@@ -32,6 +32,7 @@ environment:
 | `include` | no | Attached capability types under namespaces; targets become `<namespace>.<target>`. See [Type includes](#type-includes). |
 | `depends_on` | no | Projects that must build before this one. Sugar string or explicit mapping (below). |
 | `exclude` | no | Targets from the composed type(s) this project does not get. See [Exclude](#exclude). |
+| `cache` | no | Per-target dirty-cache overrides, e.g. `build: false` to always run `build` here. See [Cache](#cache). |
 | `params` | no | Values for the type's parameters. Keys must exist on the type. |
 | `environment` | no | Extra environment variables for this project's steps. Values are templates. |
 | `dotenv` | no | `true` loads `dotenv/.env` and the selected overlay for this project. Off by default. |
@@ -100,6 +101,32 @@ excluding a target the composed types do not declare (a typo, or a stale
 entry after a type bump), and excluding one a kept target requires — via
 the type's own target wiring, or via a `depends_on` `before:` entry in
 this manifest.
+
+## Cache
+
+A type opts a target into dirty caching by declaring `inputs` (and
+optionally `generates` for its output artifacts). A project can opt
+individual targets back out with `cache`:
+
+```yaml
+cache:
+  build: false        # always run build in this project
+  docker.build: false # include targets use <namespace>.<target>
+```
+
+Setting `cache` on a target to `false` means smith never skips it and never
+records a cache entry for it, even when its closure hash and outputs are
+unchanged. Its current inputs, steps, and environment still feed the
+closure hashes of targets that depend on it, so editing an opted-out
+prerequisite still invalidates its dependents. `cache: true` is the
+default and changes nothing — in particular it cannot make a target with
+no `inputs` cacheable. `--force` (`-f`) still overrides caching for the
+whole run, and `smith clean` wipes the whole cache.
+
+Keys use the same target refs as `exclude` (plain names for main-type
+targets, `<namespace>.<target>` for include targets). Naming an undeclared
+or `exclude`d target is a hard error, so a typo cannot silently leave
+caching on.
 
 ## Parameters
 

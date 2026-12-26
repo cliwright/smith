@@ -152,6 +152,12 @@
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" }
     },
+    "cache": {
+      "description": "Per-target dirty-cache opt-out (or explicit opt-in affirmation) for this project. Keys are full target refs (plain names for main-type targets, <namespace>.<target> for include targets); setting a target to false disables skipping and cache recording for it (it still participates in dependents' closure hashes). Naming an undeclared or excluded target is a hard error. A target with no inputs is never cached regardless.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+      "additionalProperties": { "type": "boolean" }
+    },
     "params": {
       "description": "Values for params the project type declares. Keys not declared by the type are a hard error at execution time.",
       "type": "object",

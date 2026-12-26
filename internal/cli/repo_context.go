@@ -189,6 +189,9 @@ func (rc *repoContext) typeFor(p discovery.Project) (*targetrun.Resolved, error)
 	if err := applyExclusions(p, rt); err != nil {
 		return nil, err
 	}
+	if err := validateCacheTargets(p, rt); err != nil {
+		return nil, err
+	}
 	rc.types[p.Ref()] = rt
 	return rt, nil
 }
@@ -247,6 +250,19 @@ func applyExclusions(p discovery.Project, rt *targetrun.Resolved) error {
 				return fmt.Errorf("project %q: dependency on %q runs before the excluded target %q — keep the target, or rewire the dependency",
 					p.Ref(), d.Name(), before)
 			}
+		}
+	}
+	return nil
+}
+
+// validateCacheTargets rejects manifest cache keys naming targets the
+// project does not have (typos, or targets removed by exclude), so a
+// misspelled opt-out fails loudly instead of silently caching anyway.
+func validateCacheTargets(p discovery.Project, rt *targetrun.Resolved) error {
+	for _, name := range sortedKeys(p.Manifest.Cache) {
+		if _, ok := rt.ByTarget[name]; !ok {
+			return fmt.Errorf("project %q: cache names %q, but the project declares no such target (targets: %s)",
+				p.Ref(), name, strings.Join(sortedKeys(rt.ByTarget), ", "))
 		}
 	}
 	return nil

@@ -112,56 +112,63 @@ func (r RequiredEnv) MarshalJSON() ([]byte, error) {
 }
 
 // Target is one named target of a project type: the ordered shell steps that
-// run for it, plus optional extras — a short description for list views and
-// inputs, the glob patterns (relative to the project dir, ** supported)
-// declaring what the target reads. Inputs are the basis of dirty caching: a
-// target with no inputs is always dirty and never cached, so side-effecting
-// targets (deploy, publish) simply omit them. In project-type.json a target
+// run for it, plus optional extras — a short description for list views,
+// inputs (glob patterns relative to the project dir, ** supported) declaring
+// what the target reads, and generates declaring the artifacts it produces.
+// Inputs are the basis of dirty caching: a target with no inputs is always
+// dirty and never cached, so side-effecting targets (deploy, publish) simply
+// omit them. On a warm cache hit, generates patterns must each still match
+// a file and match their recorded content hash. In project-type.json a target
 // is either a bare steps array (the common case) or an object
-// {"description": ..., "steps": [...], "inputs": [...]}; both decode into
-// this type, and MarshalJSON writes the bare form back when there are no
-// extras, keeping hand-written types slim.
+// {"description": ..., "steps": [...], "inputs": [...], "generates": [...]};
+// both decode into this type, and MarshalJSON writes the bare form back when
+// there are no extras, keeping hand-written types slim.
 type Target struct {
 	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
 	Steps       []string `json:"steps" yaml:"steps"`
 	Inputs      []string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+	Generates   []string `json:"generates,omitempty" yaml:"generates,omitempty"`
 }
 
 // UnmarshalJSON accepts both target forms: a bare array of steps, or an
-// object with description, steps, and inputs.
+// object with description, steps, inputs, and generates.
 func (t *Target) UnmarshalJSON(data []byte) error {
 	var bare []string
 	if err := json.Unmarshal(data, &bare); err == nil {
 		t.Steps = bare
 		t.Description = ""
 		t.Inputs = nil
+		t.Generates = nil
 		return nil
 	}
 	var described struct {
 		Description string   `json:"description"`
 		Steps       []string `json:"steps"`
 		Inputs      []string `json:"inputs"`
+		Generates   []string `json:"generates"`
 	}
 	if err := json.Unmarshal(data, &described); err != nil {
-		return fmt.Errorf("target must be a steps array or an object with description/steps/inputs: %w", err)
+		return fmt.Errorf("target must be a steps array or an object with description/steps/inputs/generates: %w", err)
 	}
 	t.Description = described.Description
 	t.Steps = described.Steps
 	t.Inputs = described.Inputs
+	t.Generates = described.Generates
 	return nil
 }
 
-// MarshalJSON writes the bare steps array when the target carries neither a
-// description nor inputs, and the described object otherwise.
+// MarshalJSON writes the bare steps array when the target carries no extras
+// (description, inputs, generates), and the described object otherwise.
 func (t Target) MarshalJSON() ([]byte, error) {
-	if t.Description == "" && len(t.Inputs) == 0 {
+	if t.Description == "" && len(t.Inputs) == 0 && len(t.Generates) == 0 {
 		return json.Marshal(t.Steps)
 	}
 	return json.Marshal(struct {
 		Description string   `json:"description,omitempty"`
 		Steps       []string `json:"steps"`
 		Inputs      []string `json:"inputs,omitempty"`
-	}{t.Description, t.Steps, t.Inputs})
+		Generates   []string `json:"generates,omitempty"`
+	}{t.Description, t.Steps, t.Inputs, t.Generates})
 }
 
 // Tool is one required executable of a project type: its name (resolved

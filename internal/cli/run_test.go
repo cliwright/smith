@@ -72,6 +72,7 @@ type manifestSpec struct {
 	includes map[string]includeSpec // namespace → attached capability type
 	desc     string                 // optional description: line, rendered when set
 	exclude  []string               // smith.yml exclude: targets the project declines
+	cache    map[string]bool        // smith.yml cache: per-target cache overrides
 	required []manifest.RequiredEnv // smith.yml required.env entries
 }
 
@@ -85,11 +86,12 @@ type includeSpec struct {
 }
 
 type typeSpec struct {
-	targets map[string][]string
-	descs   map[string]string // short descriptions per target name (optional)
-	deps    map[string][]string
-	wd      projecttype.WorkingDir
-	tools   []string
+	targets     map[string][]string
+	targetsFull map[string]projecttype.Target // overrides targets/descs when non-nil
+	descs       map[string]string             // short descriptions per target name (optional)
+	deps        map[string][]string
+	wd          projecttype.WorkingDir
+	tools       []string
 	// toolsFull overrides tools with typed entries (probe config) when set.
 	toolsFull []projecttype.Tool
 	env       map[string]string // type-level environment entries
@@ -142,6 +144,10 @@ func writeDispatchRepo(t *testing.T, repo string, manifests map[string]manifestS
 		if tools == nil {
 			tools = []string{"sh"}
 		}
+		targets := targetsFromSteps(ts.targets, ts.descs)
+		if ts.targetsFull != nil {
+			targets = ts.targetsFull
+		}
 		toolList := make([]projecttype.Tool, len(tools))
 		for i, name := range tools {
 			toolList[i] = projecttype.Tool{Name: name}
@@ -155,7 +161,7 @@ func writeDispatchRepo(t *testing.T, repo string, manifests map[string]manifestS
 			Description: "test type",
 			Tools:       toolList,
 			WorkingDir:  ts.wd,
-			Targets:     targetsFromSteps(ts.targets, ts.descs),
+			Targets:     targets,
 			DependsOn:   ts.deps,
 			Environment: ts.env,
 			Params:      ts.params,
@@ -321,6 +327,12 @@ func renderManifest(spec manifestSpec) string {
 	}
 	if len(spec.exclude) > 0 {
 		fmt.Fprintf(&b, "exclude: [%s]\n", strings.Join(spec.exclude, ", "))
+	}
+	if len(spec.cache) > 0 {
+		b.WriteString("cache:\n")
+		for _, key := range sortedKeys(spec.cache) {
+			fmt.Fprintf(&b, "  %s: %v\n", key, spec.cache[key])
+		}
 	}
 	if len(spec.required) > 0 {
 		b.WriteString("required:\n  env:\n")

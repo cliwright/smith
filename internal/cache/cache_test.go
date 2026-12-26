@@ -113,7 +113,8 @@ func TestStoreRoundtrip(t *testing.T) {
 		t.Fatal("fresh store has an entry")
 	}
 
-	s.Put("a:test", "abc123")
+	s.Put("a:test", Entry{Hash: "abc123"})
+	s.Put("a:build", Entry{Hash: "def456", Outputs: "out789"})
 	if err := s.Save(); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -122,12 +123,15 @@ func TestStoreRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if h, ok := s2.Get("a:test"); !ok || h != "abc123" {
-		t.Errorf("roundtrip = (%q, %v), want (abc123, true)", h, ok)
+	if e, ok := s2.Get("a:test"); !ok || e.Hash != "abc123" || e.Outputs != "" {
+		t.Errorf("roundtrip a:test = (%+v, %v), want (abc123, no outputs, true)", e, ok)
+	}
+	if e, ok := s2.Get("a:build"); !ok || e.Hash != "def456" || e.Outputs != "out789" {
+		t.Errorf("roundtrip a:build = (%+v, %v), want (def456, out789, true)", e, ok)
 	}
 }
 
-func TestStoreRejectsCorruptAndWrongVersion(t *testing.T) {
+func TestStoreRejectsCorruptAndResetsWrongVersion(t *testing.T) {
 	dir := t.TempDir()
 	path := Path(dir)
 
@@ -138,9 +142,64 @@ func TestStoreRejectsCorruptAndWrongVersion(t *testing.T) {
 	if _, err := Load(path); err == nil {
 		t.Error("corrupt store: want error, got nil")
 	}
-	writeFile(t, path, `{"version": 2, "entries": {}}`)
-	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "version") {
-		t.Errorf("version mismatch: want version error, got %v", err)
+	writeFile(t, path, `{"version": 2, "entries": {"a:test": 42}}`)
+	if _, err := Load(path); err == nil {
+		t.Error("v2 store with malformed entries: want error, got nil")
+	}
+
+	// A version-1 store (string-valued entries) resets to an empty v2 store
+	// rather than failing — and can be saved back over the old file.
+	writeFile(t, path, `{"version": 1, "entries": {"a:test": "abc123"}}`)
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("v1 store Load: %v", err)
+	}
+	if len(s.Entries) != 0 || s.Version != 2 {
+		t.Errorf("v1 reset = version %d, %d entries, want version 2 with 0 entries", s.Version, len(s.Entries))
+	}
+	s.Put("a:build", Entry{Hash: "h2", Outputs: "o2"})
+	if err := s.Save(); err != nil {
+		t.Fatalf("Save after reset: %v", err)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("re-Load after reset: %v", err)
+	}
+	if e, ok := reloaded.Get("a:build"); !ok || e.Hash != "h2" {
+		t.Errorf("after reset Get = (%+v, %v), want hash h2", e, ok)
+	}
+}
+
+func TestHashOutputs(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "dist", "app"), "binary-v1")
+	writeFile(t, filepath.Join(dir, "dist", "assets", "a.txt"), "asset-a")
+
+	h1, present, err := HashOutputs(dir, []string{"dist/app", "dist/assets/*"})
+	if err != nil || !present {
+		t.Fatalf("HashOutputs present = (%v, %v), want true, nil", present, err)
+	}
+
+	// Missing one declared pattern (even when another matches) means not present.
+	_, present, err = HashOutputs(dir, []string{"dist/app", "dist/missing/*.js"})
+	if err != nil || present {
+		t.Errorf("missing pattern present = (%v, %v), want false, nil", present, err)
+	}
+
+	// A pattern matching only a directory does not count as a produced file.
+	_, present, err = HashOutputs(dir, []string{"dist/assets"})
+	if err != nil || present {
+		t.Errorf("directory-only match present = (%v, %v), want false, nil", present, err)
+	}
+
+	// Content change changes the output hash.
+	writeFile(t, filepath.Join(dir, "dist", "app"), "binary-v2")
+	h2, present, err := HashOutputs(dir, []string{"dist/app", "dist/assets/*"})
+	if err != nil || !present {
+		t.Fatalf("HashOutputs after edit present = (%v, %v)", present, err)
+	}
+	if h1 == h2 {
+		t.Error("output content change did not change HashOutputs hash")
 	}
 }
 

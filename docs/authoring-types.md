@@ -64,7 +64,10 @@ them at load, and `smelt` enforces the position rules:
 - Declare `inputs` on targets that should be cacheable: glob patterns
   relative to the project directory declaring what the target reads. A
   run whose inputs are unchanged since its last successful run is skipped
-  as `(cached)`; a target without `inputs` always runs. See
+  as `(cached)`; a target without `inputs` always runs. If the target
+  produces durable artifacts, also declare `generates` (narrow globs
+  disjoint from `inputs`) so deleted or modified outputs re-trigger the
+  build instead of serving a stale skip. See
   [Project types](project-types.md) for the semantics.
 
 A type's `depends_on` may only wire its own targets. Cross-project wiring

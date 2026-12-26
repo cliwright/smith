@@ -138,8 +138,9 @@ type Plan struct {
 
 	// Dirty-caching configuration, set by the caller before Execute. A nil
 	// Cache disables caching entirely (no hashing happens); Force bypasses
-	// cache reads (every node runs) while successful runs still record fresh
-	// hashes. See docs/specs/features/dirty-caching.md.
+	// cache reads (every node runs, ignoring closure and output checks) while
+	// successful runs still record fresh entries. See
+	// docs/specs/features/dirty-caching.md.
 	Cache *cache.Store
 	Force bool
 
@@ -328,6 +329,12 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 		rt, err := typeFor(p)
 		if err != nil {
 			return nil, err
+		}
+		for target := range p.Manifest.Cache {
+			if _, ok := rt.ByTarget[target]; !ok {
+				return nil, fmt.Errorf("project %q: cache names target %q, but the composed types declare no such target (targets: %s)",
+					p.Ref(), target, strings.Join(sortedTargetNames(rt.ByTarget), ", "))
+			}
 		}
 		resolved[name] = rt
 		merged, includes, err := ResolveParams(absRoot, p, rt, cliArgs)
@@ -676,13 +683,17 @@ type Stats struct {
 // caller renders the end-of-run summary.
 //
 // Dirty caching (docs/specs/features/dirty-caching.md): when p.Cache is
-// non-nil, a node whose owning target declares inputs is skipped when its
-// closure hash (input contents + rendered steps + smith-controlled
-// environment + prerequisite closure hashes) matches the hash stored by
-// its last successful run. Force bypasses the read (everything runs) but
-// successful runs still record fresh hashes. Targets without inputs are
-// always dirty. Only successful nodes record; an aborted run still
-// persists the hashes of the nodes that succeeded before the failure.
+// non-nil and the manifest does not set cache[target] to false, a node whose
+// owning target declares inputs is skipped when its closure hash (input
+// contents + rendered steps + smith-controlled environment + prerequisite
+// closure hashes) matches the hash stored by its last successful run — and,
+// if the target declares generates, every generates glob still matches a
+// file and their combined content hash matches the stored output hash.
+// Force bypasses the read (everything runs) but successful runs still
+// record fresh entries. Targets without inputs, and targets opted out in
+// manifest cache, are always dirty; their closure hashes still feed
+// dependents. Only successful nodes record; an aborted run still persists
+// the entries of the nodes that succeeded before the failure.
 func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Writer) (Stats, error) {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
@@ -738,12 +749,14 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 		}
 
 		// The closure hash chains this run's prerequisite hashes, so a dirty
-		// prerequisite dirties its dependents. Inputs resolve against the
-		// project directory regardless of working_dir.
+		// prerequisite dirties its dependents. Inputs and generates resolve
+		// against the project directory regardless of working_dir.
+		tgt := t.Targets[n.Target]
+		projectDir := filepath.Join(absRoot, filepath.FromSlash(p.dirs[n.Project]))
 		closure := ""
-		cacheable := p.Cache != nil && len(t.Targets[n.Target].Inputs) > 0
+		cacheable := p.Cache != nil && len(tgt.Inputs) > 0 && manifestCacheEnabled(p.projects[n.Project].Manifest.Cache, n.Target)
 		if p.Cache != nil {
-			fingerprint, err := p.fingerprint(n, steps, layers, absRoot, t.Targets[n.Target].Inputs)
+			fingerprint, err := p.fingerprint(n, steps, layers, absRoot, tgt.Inputs)
 			if err != nil {
 				return stats, fmt.Errorf("%s: %w", n, err)
 			}
@@ -755,11 +768,21 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 			closure = cache.Fingerprint(parts...)
 		}
 		if cacheable && !p.Force {
-			if stored, ok := p.Cache.Get(n.String()); ok && stored == closure {
-				fmt.Fprintf(out, "%s%s\n", p.Style.Header(fmt.Sprintf("==> %s", n)), p.Style.Dim(" (cached)"))
-				chain[n] = closure
-				stats.Cached++
-				continue
+			if stored, ok := p.Cache.Get(n.String()); ok && stored.Hash == closure {
+				outputsOK := true
+				if len(tgt.Generates) > 0 {
+					outHash, present, err := cache.HashOutputs(projectDir, tgt.Generates)
+					if err != nil {
+						return stats, fmt.Errorf("%s: %w", n, err)
+					}
+					outputsOK = present && outHash == stored.Outputs
+				}
+				if outputsOK {
+					fmt.Fprintf(out, "%s%s\n", p.Style.Header(fmt.Sprintf("==> %s", n)), p.Style.Dim(" (cached)"))
+					chain[n] = closure
+					stats.Cached++
+					continue
+				}
 			}
 		}
 
@@ -797,7 +820,17 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 			chain[n] = closure
 		}
 		if cacheable {
-			p.Cache.Put(n.String(), closure)
+			entry := cache.Entry{Hash: closure}
+			if len(tgt.Generates) > 0 {
+				outHash, present, err := cache.HashOutputs(projectDir, tgt.Generates)
+				if err != nil {
+					return stats, fmt.Errorf("%s: %w", n, err)
+				}
+				if present {
+					entry.Outputs = outHash
+				}
+			}
+			p.Cache.Put(n.String(), entry)
 			changed = true
 		}
 	}
@@ -916,4 +949,18 @@ func contains(xs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func manifestCacheEnabled(cache map[string]bool, target string) bool {
+	enabled, ok := cache[target]
+	return !ok || enabled
+}
+
+func sortedTargetNames(targets map[string]*projecttype.ProjectType) []string {
+	names := make([]string, 0, len(targets))
+	for name := range targets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
