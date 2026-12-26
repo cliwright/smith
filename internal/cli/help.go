@@ -193,20 +193,22 @@ func (rc *repoContext) showTypeHelp(cmd *cobra.Command, p discovery.Project) err
 		doc.WriteString(strings.TrimRight(p.Manifest.Help, "\n") + "\n")
 		blocks++
 	}
-	// Required environment variables are manifest-level facts: they document
-	// what the outside world must provide before any target runs (ADR 0005).
-	if len(p.Manifest.Required.Env) > 0 {
+	// Required environment variables document what the outside world must
+	// provide before any target runs (ADR 0005, ADR 0006): the manifest's
+	// declarations and the types', merged.
+	required := targetrun.RequiredEnv(p, hc.resolved)
+	if len(required) > 0 {
 		if blocks > 0 {
 			doc.WriteString("\n---\n\n")
 		}
 		doc.WriteString("## Required environment\n\n")
 		doc.WriteString("These variables must come from your shell or dotenv files — a run fails before any step when one is missing:\n\n")
-		for _, e := range p.Manifest.Required.Env {
+		for _, e := range required {
 			fmt.Fprintf(&doc, "- `$%s`", e.Name)
 			if e.Description != "" {
 				fmt.Fprintf(&doc, " — %s", e.Description)
 			}
-			doc.WriteString("\n")
+			fmt.Fprintf(&doc, " (%s)\n", e.Source)
 		}
 		blocks++
 	}

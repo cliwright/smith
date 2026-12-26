@@ -7,12 +7,14 @@ import (
 	"testing"
 
 	"github.com/cliwright/smith/internal/manifest"
+	"github.com/cliwright/smith/internal/projecttype"
 )
 
 // Distinctive names so the host environment never satisfies them by chance.
 const (
 	reqVarOne = "SMITH_E2E_REQ_ONE"
 	reqVarTwo = "SMITH_E2E_REQ_TWO"
+	reqVarTyp = "SMITH_E2E_REQ_TYPE"
 )
 
 // requiredRepo builds a repo whose single project declares required.env.
@@ -184,5 +186,103 @@ func TestContextAnnotatesMissingRequiredEnv(t *testing.T) {
 	}
 	if strings.Contains(out, "missing required") {
 		t.Errorf("context still annotates missing vars after they were set:\n%s", out)
+	}
+}
+
+// typeRequiredRepo builds a repo whose project's TYPE declares required.env
+// (the manifest declares nothing).
+func typeRequiredRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	writeDispatchRepo(t, repo,
+		map[string]manifestSpec{
+			"libs/alpha": {name: "alpha", typ: "mock/std/lib@1"},
+		},
+		map[string]typeSpec{
+			"mock/std/lib@1": {
+				targets:  map[string][]string{"build": {"echo build"}},
+				required: []projecttype.RequiredEnv{{Name: reqVarTyp, Description: "always read by the type's steps"}},
+			},
+		})
+	return repo
+}
+
+// A type-declared required variable gates the run at preflight exactly like
+// a manifest one, with the error naming the type as the source.
+func TestRunRequiredEnvFromTypePreflight(t *testing.T) {
+	repo := typeRequiredRepo(t)
+	t.Chdir(repo)
+
+	_, err := run(t, "run", "libs", "alpha", "build")
+	if err == nil {
+		t.Fatal("run with a missing type-required var succeeded")
+	}
+	want := "libs/alpha (type mock/std/lib@1) requires $" + reqVarTyp + " — always read by the type's steps"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error missing %q:\n%v", want, err)
+	}
+
+	t.Setenv(reqVarTyp, "abc123")
+	if _, err := run(t, "run", "libs", "alpha", "build"); err != nil {
+		t.Fatalf("run with the type-required var set: %v", err)
+	}
+}
+
+// Help documents type-declared required variables in the same Required
+// environment section, annotated with the declaring type.
+func TestHelpListsRequiredEnvFromType(t *testing.T) {
+	repo := typeRequiredRepo(t)
+	t.Chdir(repo)
+	plainDisplay(t)
+
+	out, err := run(t, "help", "libs", "alpha")
+	if err != nil {
+		t.Fatalf("help: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"## Required environment",
+		"`$" + reqVarTyp + "` — always read by the type's steps (type mock/std/lib@1)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// Doctor reports type-declared required variables with the declaring type
+// as the source.
+func TestDoctorReportsRequiredEnvFromType(t *testing.T) {
+	repo := typeRequiredRepo(t)
+	t.Chdir(repo)
+
+	out, err := run(t, "doctor")
+	if err == nil {
+		t.Fatalf("doctor with a missing type-required var succeeded:\n%s", out)
+	}
+	for _, want := range []string{
+		"✗ " + reqVarTyp,
+		"(libs/alpha, type mock/std/lib@1)",
+		"always read by the type's steps",
+		"env var(s) missing",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// Context annotates a missing type-declared variable with the type as its
+// source.
+func TestContextAnnotatesMissingRequiredEnvFromType(t *testing.T) {
+	repo := typeRequiredRepo(t)
+	t.Chdir(repo)
+
+	out, err := run(t, "context", "libs", "alpha")
+	if err != nil {
+		t.Fatalf("context: %v\n%s", err, out)
+	}
+	want := "$" + reqVarTyp + " (required by type mock/std/lib@1) — always read by the type's steps"
+	if !strings.Contains(out, want) {
+		t.Errorf("context output missing %q:\n%s", want, out)
 	}
 }

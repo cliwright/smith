@@ -57,9 +57,10 @@ finding — "run smith sync" — and the check continues with the rest; an
 untrusted or stale type is a finding too (see "smith trust").
 SMITH_AUTO_TRUST=1 is reported when active — it bypasses the trust model.
 
-Manifests' required.env is checked against the outside world (shell plus
-dotenv layers, under the selected environment) and reported per project —
-exactly what a run would reject at preflight.
+Required environment variables (manifests' and types' required.env, merged)
+are checked against the outside world (shell plus dotenv layers, under the
+selected environment) and reported per project — exactly what a run would
+reject at preflight.
 
 Exits non-zero when anything is missing or any finding was reported.`,
 		Args:         cobra.NoArgs,
@@ -178,29 +179,38 @@ func runDoctor(cmd *cobra.Command) error {
 	return reportDoctor(out, term.For(out), needers, probes, warnings, envFindings)
 }
 
-// envFinding is doctor's live status for one manifest-required environment
-// variable: whether the outside world (shell + dotenv layers) provides it
-// for that project.
+// envFinding is doctor's live status for one required environment variable:
+// whether the outside world (shell + dotenv layers) provides it for that
+// project, and which source (smith.yml or a type) declared it.
 type envFinding struct {
 	ok      bool
 	name    string
 	project string
+	source  string
 	desc    string
 }
 
-// doctorEnvFindings checks every project's required.env against the outside
-// world: the shell environment plus the dotenv layers each level opts into
-// (repo, then project), under the resolved environment selector. The
-// satisfaction rule matches the run preflight (ADR 0005), so doctor reports
-// exactly what a run would reject. An unloadable dotenv file or an
-// unresolvable selector degrades to a warning, matching doctor's
-// never-block posture. Findings sort by project, then variable.
+// doctorEnvFindings checks every project's required.env — manifest and type
+// declarations merged — against the outside world: the shell environment
+// plus the dotenv layers each level opts into (repo, then project), under
+// the resolved environment selector. The satisfaction rule matches the run
+// preflight (ADR 0005, ADR 0006), so doctor reports exactly what a run would
+// reject. An unloadable dotenv file or an unresolvable selector degrades to
+// a warning, matching doctor's never-block posture; a project whose types
+// will not load reports its manifest declarations only. Findings sort by
+// project, then variable.
 func doctorEnvFindings(rc *repoContext, cmd *cobra.Command) (findings []envFinding, warnings []string) {
+	requiredByProject := map[string][]targetrun.RequiredEnvVar{}
 	needed := false
 	for _, p := range rc.projects {
-		if len(p.Manifest.Required.Env) > 0 {
+		rt, err := rc.typeFor(p)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("cannot check required environment for %s: %v", p.Ref(), err))
+		}
+		required := targetrun.RequiredEnv(p, rt)
+		if len(required) > 0 {
 			needed = true
-			break
+			requiredByProject[p.Ref()] = required
 		}
 	}
 	if !needed {
@@ -231,7 +241,8 @@ func doctorEnvFindings(rc *repoContext, cmd *cobra.Command) (findings []envFindi
 	}
 
 	for _, p := range rc.projects {
-		if len(p.Manifest.Required.Env) == 0 {
+		required := requiredByProject[p.Ref()]
+		if len(required) == 0 {
 			continue
 		}
 		provided := providedRepo
@@ -245,8 +256,8 @@ func doctorEnvFindings(rc *repoContext, cmd *cobra.Command) (findings []envFindi
 			}
 			provided = project
 		}
-		for _, e := range p.Manifest.Required.Env {
-			findings = append(findings, envFinding{ok: provided[e.Name], name: e.Name, project: p.Ref(), desc: e.Description})
+		for _, e := range required {
+			findings = append(findings, envFinding{ok: provided[e.Name], name: e.Name, project: p.Ref(), source: e.Source, desc: e.Description})
 		}
 	}
 	sort.Slice(findings, func(i, j int) bool {
@@ -373,9 +384,9 @@ func probeDir(repoRoot string, p discovery.Project, t *projecttype.ProjectType) 
 // reportDoctor probes every required tool and prints the findings as an
 // aligned table: ✓ rows with the parsed version, ✗ rows for missing tools,
 // each annotated with its (capped) consumer list. Then an "environment:"
-// section for manifest-required env vars (✓/✗ per project, with the var's
-// description), a "warnings:" section for unloadable types and trust
-// findings, and a summary line. Returns errUnhealthy when anything is
+// section for required env vars (✓/✗ per project, with the declaring source
+// and the var's description), a "warnings:" section for unloadable types and
+// trust findings, and a summary line. Returns errUnhealthy when anything is
 // missing or any warning was collected.
 func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeeder, probes map[string]toolProbe, warnings []string, envFindings []envFinding) error {
 	tools := make([]string, 0, len(needers))
@@ -458,7 +469,7 @@ func reportDoctor(out io.Writer, style term.Style, needers map[string][]toolNeed
 				marker = style.BoldRed("✗")
 				envMissing++
 			}
-			line := fmt.Sprintf("  %s %-*s  %s", marker, envWidth, f.name, style.Dim("("+f.project+")"))
+			line := fmt.Sprintf("  %s %-*s  %s", marker, envWidth, f.name, style.Dim("("+f.project+", "+f.source+")"))
 			if f.desc != "" {
 				line += " " + style.Dim("— "+f.desc)
 			}

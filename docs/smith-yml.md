@@ -153,9 +153,13 @@ required:
 
 Use it for variables the tooling a target invokes consumes — a docker bake
 file's vars, a deploy token — especially when the type stays generic and
-the need is project-specific. The vars surface in
-`smith help <ns> <name>` (documentation), `smith doctor` (set/missing
-status), and `smith context` (misses annotated).
+the need is project-specific. A type can also declare `required` in its
+`project-type.json` for variables its own steps always read, whatever the
+project; the two declarations merge (a variable either side names is
+required, and on a shared variable the manifest's wording wins). The vars
+surface in `smith help <ns> <name>` (documentation), `smith doctor`
+(set/missing status), and `smith context` (misses annotated), each naming
+the declaring source.
 
 A required variable is not part of a target's dirty-cache key; if changing
 it should rebuild, list the file carrying it (e.g. `dotenv/.env`) in the

@@ -94,7 +94,8 @@ type typeSpec struct {
 	toolsFull []projecttype.Tool
 	env       map[string]string // type-level environment entries
 	params    map[string]projecttype.Param
-	files     map[string]string // extra files packed into the installed ingot (e.g. help/*.md)
+	required  []projecttype.RequiredEnv // type-level required.env entries
+	files     map[string]string         // extra files packed into the installed ingot (e.g. help/*.md)
 }
 
 // writeDispatchRepo builds an initialized repo with the given manifests and
@@ -158,6 +159,9 @@ func writeDispatchRepo(t *testing.T, repo string, manifests map[string]manifestS
 			DependsOn:   ts.deps,
 			Environment: ts.env,
 			Params:      ts.params,
+		}
+		if ts.required != nil {
+			pt.Required = &projecttype.Required{Env: ts.required}
 		}
 		data, err := projecttype.Marshal(pt)
 		if err != nil {

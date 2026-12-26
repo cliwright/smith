@@ -31,6 +31,84 @@ type ProjectType struct {
 	// templates over the merged params ({{.name}}).
 	Params      map[string]Param  `json:"params,omitempty" yaml:"params,omitempty"`
 	Environment map[string]string `json:"environment,omitempty" yaml:"environment,omitempty"`
+	// Required declares what the outside world must provide for any project
+	// of this type's targets to run — today: environment variables (env).
+	// For variables the type's own steps always read; project-specific
+	// needs stay in the manifest's required block (the two merge). A
+	// pointer so an absent block round-trips as absent.
+	Required *Required `json:"required,omitempty" yaml:"required,omitempty"`
+}
+
+// Required is the type's required: block — what the outside world must
+// provide for the targets of every project of this type to run. A base key
+// so future requirement kinds (services, files, …) slot in without a
+// schema break.
+type Required struct {
+	// Env lists environment variables that must be present (shell or
+	// dotenv) before any of the project's targets run.
+	Env []RequiredEnv `json:"env,omitempty" yaml:"env,omitempty"`
+}
+
+// UnmarshalJSON decodes the required: block and rejects duplicate env var
+// names.
+func (r *Required) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Env []RequiredEnv `json:"env"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("required: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, e := range raw.Env {
+		if seen[e.Name] {
+			return fmt.Errorf("required: duplicate env var %q", e.Name)
+		}
+		seen[e.Name] = true
+	}
+	r.Env = raw.Env
+	return nil
+}
+
+// RequiredEnv is one required environment variable: the bare string form
+// ("AIRFLOW_FERNET_KEY") and the described object form (name plus
+// description) both decode into this type; an entry with no description
+// marshals back as the bare form.
+type RequiredEnv struct {
+	Name        string `json:"name" yaml:"name"`
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+}
+
+// UnmarshalJSON accepts either the bare name string or the described
+// object form.
+func (r *RequiredEnv) UnmarshalJSON(data []byte) error {
+	var bare string
+	if err := json.Unmarshal(data, &bare); err == nil {
+		r.Name = bare
+		r.Description = ""
+		return nil
+	}
+	var described struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(data, &described); err != nil {
+		return fmt.Errorf("required env entries must be variable names or name/description objects: %w", err)
+	}
+	r.Name = described.Name
+	r.Description = described.Description
+	return nil
+}
+
+// MarshalJSON writes the bare string form when the entry carries no
+// description, and the described object form otherwise.
+func (r RequiredEnv) MarshalJSON() ([]byte, error) {
+	if r.Description == "" {
+		return json.Marshal(r.Name)
+	}
+	return json.Marshal(struct {
+		Name        string `json:"name"`
+		Description string `json:"description,omitempty"`
+	}{r.Name, r.Description})
 }
 
 // Target is one named target of a project type: the ordered shell steps that
@@ -306,9 +384,9 @@ func Compose(types []*ProjectType) (byTarget, byParam map[string]*ProjectType, e
 // Prefixed returns a copy of t with every target name and every depends_on
 // key and referenced target namespaced as <ns>.<target> — the shape a type
 // takes when a manifest includes it under a namespace. Params, environment,
-// tools, working_dir, and the type's identity are copied unchanged: an
-// included type renders and runs in its own scope, only its target names
-// move. The input is not modified.
+// tools, working_dir, required, and the type's identity are copied
+// unchanged: an included type renders and runs in its own scope, only its
+// target names move. The input is not modified.
 func Prefixed(t *ProjectType, ns string) *ProjectType {
 	out := *t
 	out.Targets = make(map[string]Target, len(t.Targets))

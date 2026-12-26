@@ -141,9 +141,19 @@ satisfy a requirement: anything config can set, config should just set. A
 set-but-empty variable counts as provided. Every miss across the run's
 closure aggregates into one error before any step executes.
 
+A project *type* can declare the same `required: env` block in its
+`project-type.json` — for variables the type's own steps always read,
+whatever the project (a registry token the publish target needs). The two
+declarations merge: a variable either side names is required, the check and
+satisfaction rules are identical, and on a shared variable the manifest's
+description wins. Keep project-specific needs in the manifest; a generic
+type that claims a project-specific variable forces it on every project of
+that type.
+
 The declaration doubles as documentation: the vars appear in
 `smith help <ns> <name>`, `smith doctor` reports them set or missing per
-project, and `smith context` annotates misses in its resolved view.
+project, and `smith context` annotates misses in its resolved view — each
+naming the declaring source (`smith.yml` or the type).
 
 ## Inspecting the result: `context`
 

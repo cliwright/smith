@@ -78,6 +78,7 @@ Field by field:
 | `depends_on` | no | Target wiring inside this type: `"test": ["build"]` runs `build` before `test`. Target names must exist in this type. |
 | `params` | yes* | Parameters a project may set. Each has a required `default` and an optional `description`. |
 | `environment` | no | Variables exported to steps. Values are templates. |
+| `required` | no | What the outside world must provide for this type's targets to run — today `env`: variables the type's own steps always read, whatever the project. Same shape and semantics as the manifest's [`required`](smith-yml.md#required) (the two merge; a variable either declares is required). Keep project-specific needs in the manifest. |
 
 \* `params` is optional as a field, but every declared parameter must carry
 a `default`.

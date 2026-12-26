@@ -22,7 +22,6 @@ import (
 
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/dotenv"
-	"github.com/cliwright/smith/internal/manifest"
 	"github.com/cliwright/smith/internal/projecttype"
 	"github.com/cliwright/smith/internal/targetrun"
 )
@@ -184,7 +183,7 @@ func (rc *repoContext) printProjectContext(cmd *cobra.Command, p discovery.Proje
 	if len(missing) > 0 {
 		fmt.Fprintln(out, "# missing required environment:")
 		for _, e := range missing {
-			line := "#   $" + e.Name + " (required by smith.yml)"
+			line := "#   $" + e.Name + " (required by " + e.Source + ")"
 			if e.Description != "" {
 				line += " — " + e.Description
 			}
@@ -203,12 +202,13 @@ func (rc *repoContext) printProjectContext(cmd *cobra.Command, p discovery.Proje
 // dotenv level. The dotenv error policy matches a real run, including the
 // no-overlay-anywhere error.
 //
-// The second return lists the manifest's required.env entries the outside
-// world does not provide (shell environment or the dotenv layers — the same
-// satisfaction rule as the run preflight, so what context annotates is what
-// a run would reject). Type and manifest environment entries never satisfy
-// a requirement: anything config can set, config should just set.
-func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project) ([]envEntry, []manifest.RequiredEnv, error) {
+// The second return lists the project's required.env entries — manifest and
+// type declarations merged — the outside world does not provide (shell
+// environment or the dotenv layers — the same satisfaction rule as the run
+// preflight, so what context annotates is what a run would reject). Type and
+// manifest environment entries never satisfy a requirement: anything config
+// can set, config should just set.
+func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project) ([]envEntry, []targetrun.RequiredEnvVar, error) {
 	env, origin, err := rc.resolveEnvOrigin(cmd)
 	if err != nil {
 		return nil, nil, err
@@ -336,8 +336,8 @@ func (rc *repoContext) projectEnvEntries(cmd *cobra.Command, p discovery.Project
 	for _, key := range keys {
 		entries = append(entries, effective[key])
 	}
-	var missing []manifest.RequiredEnv
-	for _, e := range p.Manifest.Required.Env {
+	var missing []targetrun.RequiredEnvVar
+	for _, e := range targetrun.RequiredEnv(p, rt) {
 		if !provided[e.Name] {
 			missing = append(missing, e)
 		}

@@ -20,7 +20,6 @@ import (
 	"github.com/cliwright/smith/internal/cache"
 	"github.com/cliwright/smith/internal/discovery"
 	"github.com/cliwright/smith/internal/dotenv"
-	"github.com/cliwright/smith/internal/manifest"
 	"github.com/cliwright/smith/internal/projecttype"
 	"github.com/cliwright/smith/internal/runner"
 	"github.com/cliwright/smith/internal/term"
@@ -464,10 +463,10 @@ func Build(projects []discovery.Project, typeFor TypeFor, roots []Node, repoRoot
 // a hard error — the selector promised a file.
 //
 // With the layers loaded, PrepareDotenv also verifies each involved project's
-// required.env (ADR 0005): every variable the manifest requires must be
-// provided by the outside world — the shell environment or the dotenv layers
-// — so dotenv files can satisfy requirements; all misses aggregate into one
-// error before anything builds.
+// required.env (ADR 0005, ADR 0006): every variable the manifest or the
+// project's types require must be provided by the outside world — the shell
+// environment or the dotenv layers — so dotenv files can satisfy
+// requirements; all misses aggregate into one error before anything builds.
 func (p *Plan) PrepareDotenv(repoRoot string) error {
 	absRoot, err := filepath.Abs(repoRoot)
 	if err != nil {
@@ -533,24 +532,78 @@ func (p *Plan) PrepareDotenv(repoRoot string) error {
 	return p.checkRequiredEnv(names)
 }
 
+// RequiredEnvVar is one environment variable a project requires, with the
+// source that declared it: "smith.yml" for the manifest's required block,
+// "type <name>@<version>" for a project type's.
+type RequiredEnvVar struct {
+	Name        string
+	Description string
+	Source      string
+}
+
+// RequiredEnv merges a project's required environment declarations into one
+// deduplicated list: the manifest's required.env first (its project-specific
+// wording wins when a type also requires the variable), then each main type
+// in declaration order, then each include by namespace. A variable any
+// source declares is required; two types needing the same variable is not a
+// conflict (unlike environment keys, requiring sets nothing). rt may be nil
+// (degraded callers) — the manifest's declarations still apply.
+func RequiredEnv(p discovery.Project, rt *Resolved) []RequiredEnvVar {
+	var out []RequiredEnvVar
+	seen := map[string]bool{}
+	add := func(name, description, source string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, RequiredEnvVar{Name: name, Description: description, Source: source})
+	}
+	for _, e := range p.Manifest.Required.Env {
+		add(e.Name, e.Description, "smith.yml")
+	}
+	addType := func(t *projecttype.ProjectType) {
+		if t.Required == nil {
+			return
+		}
+		source := fmt.Sprintf("type %s@%d", t.Name, t.Version)
+		for _, e := range t.Required.Env {
+			add(e.Name, e.Description, source)
+		}
+	}
+	if rt != nil {
+		for _, t := range rt.Types {
+			addType(t)
+		}
+		namespaces := make([]string, 0, len(rt.Includes))
+		for ns := range rt.Includes {
+			namespaces = append(namespaces, ns)
+		}
+		sort.Strings(namespaces)
+		for _, ns := range namespaces {
+			addType(rt.Includes[ns].Type)
+		}
+	}
+	return out
+}
+
 // checkRequiredEnv verifies that every environment variable an involved
-// project's manifest requires (required.env) is provided by the outside
-// world: the shell environment plus the dotenv layers loaded above (repo,
-// then project — per project). Runs after the dotenv load so dotenv files
-// can satisfy requirements; smith's own config layers (type and manifest
-// environment) never satisfy one — anything config can set, config should
-// just set. All misses aggregate into one error naming project, variable,
-// and description. names is the sorted involved-project list PrepareDotenv
-// already computed.
+// project requires (required.env — manifest and type declarations merged)
+// is provided by the outside world: the shell environment plus the dotenv
+// layers loaded above (repo, then project — per project). Runs after the
+// dotenv load so dotenv files can satisfy requirements; smith's own config
+// layers (type and manifest environment) never satisfy one — anything
+// config can set, config should just set. All misses aggregate into one
+// error naming project, variable, and description. names is the sorted
+// involved-project list PrepareDotenv already computed.
 func (p *Plan) checkRequiredEnv(names []string) error {
 	var misses []string
 	for _, name := range names {
-		required := p.projects[name].Manifest.Required.Env
+		required := RequiredEnv(p.projects[name], p.resolved[name])
 		if len(required) == 0 {
 			continue
 		}
 		for _, e := range requiredEnvMissing(required, p.dotenvRepo, p.dotenvProjects[name]) {
-			line := fmt.Sprintf("  %s (smith.yml) requires $%s", name, e.Name)
+			line := fmt.Sprintf("  %s (%s) requires $%s", name, e.Source, e.Name)
 			if e.Description != "" {
 				line += " — " + e.Description
 			}
@@ -568,7 +621,7 @@ func (p *Plan) checkRequiredEnv(names []string) error {
 // environment or any of the given dotenv layer entry lists (sorted KEY=VALUE
 // strings, as cached by loadLevel). A set-but-empty variable counts as
 // provided.
-func requiredEnvMissing(required []manifest.RequiredEnv, layers ...[]string) []manifest.RequiredEnv {
+func requiredEnvMissing(required []RequiredEnvVar, layers ...[]string) []RequiredEnvVar {
 	provided := map[string]bool{}
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
@@ -580,7 +633,7 @@ func requiredEnvMissing(required []manifest.RequiredEnv, layers ...[]string) []m
 			provided[key] = true
 		}
 	}
-	var missing []manifest.RequiredEnv
+	var missing []RequiredEnvVar
 	for _, e := range required {
 		if !provided[e.Name] {
 			missing = append(missing, e)
