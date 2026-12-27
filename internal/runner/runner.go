@@ -5,8 +5,8 @@
 //
 // Only the modes that exist today are built: run in a directory with chosen
 // env and stdio wiring, plus an Interactive preset that passes the process's
-// own terminal through.
-// Capture and parallel modes are deliberately left to the M4 target runner.
+// own terminal through (used by serial target runs). Parallel target runs
+// construct Options directly with their own capture buffers and nil Stdin.
 package runner
 
 import (

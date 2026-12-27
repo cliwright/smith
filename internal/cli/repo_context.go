@@ -440,12 +440,20 @@ func (rc *repoContext) executePlan(cmd *cobra.Command, plan *targetrun.Plan, ext
 	if err != nil {
 		return err
 	}
+	parallel, err := cmd.Flags().GetInt("parallel")
+	if err != nil {
+		return err
+	}
+	if parallel < 1 {
+		return fmt.Errorf("--parallel must be at least 1, got %d", parallel)
+	}
 	plan.RepoDotenv = rc.cfg.Dotenv
 	plan.SmithEnv = env
 	plan.CliArgs = rc.cliArgs
 	plan.Cache = store
 	plan.Force = force
 	plan.Silent = silent
+	plan.Parallel = parallel
 	out := stdout(cmd)
 	plan.Style = term.For(out)
 	if err := plan.PrepareDotenv(rc.repoRoot); err != nil {
@@ -540,13 +548,6 @@ func registrySourceLabel(cfg *config.RepoConfig, name string) string {
 		return fmt.Sprintf("registry %q via github", name)
 	}
 	return fmt.Sprintf("registry %q", name)
-}
-
-// warnParallel notes that --parallel is accepted but execution is serial.
-func warnParallel(cmd *cobra.Command) {
-	if n, err := cmd.Flags().GetInt("parallel"); err == nil && n > 1 {
-		fmt.Fprintln(cmd.ErrOrStderr(), "warning: parallel execution not implemented yet; running serially")
-	}
 }
 
 // sortedStringKeys sorts the keys of a string map (shared by the help,

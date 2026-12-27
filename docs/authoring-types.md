@@ -71,7 +71,11 @@ them at load, and `smelt` enforces the position rules:
   [Project types](project-types.md) for the semantics.
 
 A type's `depends_on` may only wire its own targets. Cross-project wiring
-belongs in manifests.
+belongs in manifests. Both are also Smith's parallelism-safety contract:
+under `--parallel N` targets with no dependency path between them may run at
+the same time, so steps that write shared files or mutate a shared resource
+(like a repo-root `.venv`) need ordering edges — otherwise keep them free of
+shared mutable state.
 
 ## 3. Test locally with a `path` registry
 

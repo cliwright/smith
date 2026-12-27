@@ -142,7 +142,6 @@ func runRun(cmd *cobra.Command, args []string) error {
 // run, so the trust gate, dotenv preflight, and fail-fast all apply
 // unchanged.
 func (rc *repoContext) runDownstream(cmd *cobra.Command, seeds []discovery.Project, target, scope string) error {
-	warnParallel(cmd)
 	closure, err := downstreamClosure(rc.projects, seeds)
 	if err != nil {
 		return err
@@ -239,7 +238,6 @@ func (rc *repoContext) runSingle(cmd *cobra.Command, p discovery.Project, target
 		return fmt.Errorf("project %q (%s) has no target %q (targets: %s)",
 			p.Ref(), rt.TypeLabel(), target, strings.Join(sortedKeys(rt.ByTarget), ", "))
 	}
-	warnParallel(cmd)
 	plan, err := targetrun.Build(rc.allProjects(), rc.typeFor, []targetrun.Node{{Project: p.Ref(), Target: target}}, rc.repoRoot, rc.cliArgs)
 	if err != nil {
 		return err
@@ -251,7 +249,6 @@ func (rc *repoContext) runSingle(cmd *cobra.Command, p discovery.Project, target
 // not declare the target are skipped and reported in the run summary; if
 // nothing can run, that is an error.
 func (rc *repoContext) runTarget(cmd *cobra.Command, target string, projects []discovery.Project, scope string) error {
-	warnParallel(cmd)
 
 	var roots []targetrun.Node
 	skipped := 0
@@ -399,7 +396,6 @@ func (rc *repoContext) workflowPlans(wf *workflow.Workflow, target string) ([]*t
 // runWorkflow runs a workflow target: one plan per step, in declared order,
 // each funneled through executePlan (trust gate, env, cache, fail-fast).
 func (rc *repoContext) runWorkflow(cmd *cobra.Command, wf *workflow.Workflow, target string) error {
-	warnParallel(cmd)
 	plans, err := rc.workflowPlans(wf, target)
 	if err != nil {
 		return err

@@ -245,8 +245,19 @@ underlying tool without adding parameters to the type.
 
 - `--env <name>` — select an [environment](environments.md). Overrides
   `$SMITH_ENV` and the repo default.
-- `--parallel N` — accepted for future use; today Smith warns and runs
-  serially.
+- `--parallel N` — run up to `N` DAG-ready targets at once (default `1`).
+  At the default `1`, Smith runs serially in topological order with live
+  output and stops immediately on the first failure. With `N > 1`, a target
+  starts as soon as all its `depends_on` prerequisites (type and manifest)
+  have finished and a slot is free. For `N > 1` each target's stdout and
+  stderr are captured and printed together as one block when the node
+  finishes (so blocks never interleave, though their order follows
+  completion time), steps get `/dev/null` as stdin, and on the first failure
+  Smith stops starting new targets while letting already-running targets
+  finish cleanly and record their cache entries. `N < 1` is an error.
+  `depends_on` is also the parallelism-safety boundary: two targets whose
+  steps write the same files or mutate a shared resource (like a shared root
+  virtualenv) must be ordered with `depends_on`, or run with `--parallel 1`.
 - `--force` / `-f` — bypass the dirty cache; every target runs.
 - `--silent` — suppress the `$ command` echo of each step.
 

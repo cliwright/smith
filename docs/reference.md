@@ -83,7 +83,7 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 | Flag | Effect |
 |---|---|
 | `--env <name>` | Select the environment. Beats `$SMITH_ENV` and `smith_env.default`. |
-| `--parallel N` | Accepted for future use; today Smith warns and runs serially. Long form only. |
+| `--parallel N` | Run up to `N` DAG-ready targets concurrently (default `1` = serial, live output, immediate fail-fast). For `N > 1`: captures each node's output into one block printed on completion, runs with `/dev/null` stdin, and on failure stops starting new nodes while letting running nodes finish. `N < 1` is an error. Long form only. |
 | `--force`, `-f` | Bypass the dirty cache: run every target even when its inputs are unchanged and its `generates` outputs still exist (successful runs still refresh the cache). On `smith sync` the flag is a local flag — clean-slate re-fetch — and shadows this meaning. |
 | `--silent` | Suppress the `$ command` echo of each step; headers, status lines, and step output are unaffected. |
 

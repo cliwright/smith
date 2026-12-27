@@ -150,6 +150,10 @@ type Plan struct {
 	// are unaffected).
 	Style  term.Style
 	Silent bool
+	// Parallel caps concurrent node executions in Execute: <= 1 runs the
+	// serial fail-fast loop with live stdio; > 1 runs a ready-set worker pool
+	// with captured per-node output blocks (docs/specs/features/parallel-execution.md).
+	Parallel int
 
 	dotenvRepo     []string            // cached repo-level KEY=VALUE entries
 	dotenvProjects map[string][]string // project name → cached project-level entries
@@ -658,13 +662,17 @@ type Stats struct {
 	Duration time.Duration
 }
 
-// Execute runs the plan serially, fail-fast: the first failing step aborts
-// the run with an error naming "project: target" and the exit status (via
-// the runner). Each step runs as `sh -c <step>` in the project's directory —
-// or the repo root when the OWNING type sets working_dir: repo, unless the
-// manifest overrides it (manifest working_dir wins over the type's; composed
-// types must agree on working_dir). Steps and environment values are Go
-// templates over the merged params (type defaults <- manifest overrides).
+// Execute runs the plan according to p.Parallel: <= 1 runs serially and
+// fail-fast (the first failing step aborts the run immediately, live stdio,
+// deterministic topological output); > 1 runs a ready-set worker pool with
+// captured per-node output blocks and drain-on-failure semantics
+// (docs/specs/features/parallel-execution.md). Errors name
+// "project: target" and the exit status (via the runner). Each step runs as
+// `sh -c <step>` in the project's directory — or the repo root when the
+// OWNING type sets working_dir: repo, unless the manifest overrides it
+// (manifest working_dir wins over the type's; composed types must agree on
+// working_dir). Steps and environment values are Go templates over the
+// merged params (type defaults <- manifest overrides).
 // The step environment is, lowest to highest precedence: the process
 // environment; the dotenv layers cached by PrepareDotenv (repo dotenv/.env,
 // repo dotenv/.<env>.env, project dotenv/.env, project dotenv/.<env>.env);
@@ -679,8 +687,8 @@ type Stats struct {
 // Output: a header per node ("==> project:target", dim " (cached)" when
 // skipped), a green "$ <step>" echo before each step (suppressed when
 // p.Silent), and a per-node status line with its duration (green "✓" on
-// success, red "✗" before a failure aborts). Stats carry the counts; the
-// caller renders the end-of-run summary.
+// success, red "✗" on failure). Stats carry the counts; the caller renders
+// the end-of-run summary.
 //
 // Dirty caching (docs/specs/features/dirty-caching.md): when p.Cache is
 // non-nil and the manifest does not set cache[target] to false, a node whose
@@ -701,101 +709,175 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 	}
 	started := time.Now()
 	var stats Stats
+	if p.Parallel > 1 {
+		stats, err = p.executeParallel(ctx, r, absRoot, out)
+	} else {
+		stats, err = p.executeSerial(ctx, r, absRoot, out)
+	}
+	stats.Duration = time.Since(started)
+	return stats, err
+}
+
+// nodeRun holds one node's rendered steps, environment layers, directories,
+// and cacheability — everything needed to run it or decide its cache hit.
+type nodeRun struct {
+	steps      []string
+	layers     []string
+	dir        string
+	projectDir string
+	generates  []string
+	cacheable  bool
+}
+
+// prepareNode renders one node's steps and environment layers and computes
+// its working directory, project directory (input/output base), and
+// cacheability. Pure over Plan fields: touches no shared mutable state.
+func (p *Plan) prepareNode(n Node, absRoot string) (nodeRun, error) {
+	rt := p.resolved[n.Project]
+	t := rt.ByTarget[n.Target]
+	tgt := t.Targets[n.Target]
+
+	dir := absRoot
+	workingDir := t.WorkingDir
+	if m := p.projects[n.Project].Manifest.WorkingDir; m != "" {
+		workingDir = projecttype.WorkingDir(m)
+	}
+	projectDir := filepath.Join(absRoot, filepath.FromSlash(p.dirs[n.Project]))
+	if workingDir != projecttype.WorkingDirRepo {
+		dir = projectDir
+	}
+
+	params := p.params[n.Project]
+	if ns := rt.IncludeNamespace(n.Target); ns != "" {
+		params = p.includeParams[n.Project][ns]
+	}
+	context := make(map[string]string, len(params)+len(ReservedTemplateVars))
+	for key, value := range params {
+		context[key] = value
+	}
+	for key, value := range ComputedVars(absRoot, p.projects[n.Project], rt.Dirs[ref(t)], p.CliArgs) {
+		context[key] = value
+	}
+
+	var steps []string
+	for _, step := range tgt.Steps {
+		rendered, err := projecttype.RenderTemplate(step, context)
+		if err != nil {
+			return nodeRun{}, fmt.Errorf("%s: rendering step: %w", n, err)
+		}
+		steps = append(steps, rendered)
+	}
+	layers, err := p.stepLayers(n, rt, t, context)
+	if err != nil {
+		return nodeRun{}, fmt.Errorf("%s: building environment: %w", n, err)
+	}
+	return nodeRun{
+		steps:      steps,
+		layers:     layers,
+		dir:        dir,
+		projectDir: projectDir,
+		generates:  tgt.Generates,
+		cacheable:  p.Cache != nil && len(tgt.Inputs) > 0 && manifestCacheEnabled(p.projects[n.Project].Manifest.Cache, n.Target),
+	}, nil
+}
+
+// computeClosure computes the node's closure hash from its input contents,
+// rendered steps, smith-controlled environment, and its prerequisite closure
+// hashes (chain[dep]). Returns "" when caching is disabled (p.Cache == nil).
+func (p *Plan) computeClosure(n Node, nr nodeRun, absRoot string, chain map[Node]string) (string, error) {
+	if p.Cache == nil {
+		return "", nil
+	}
+	inputs := p.resolved[n.Project].ByTarget[n.Target].Targets[n.Target].Inputs
+	fingerprint, err := p.fingerprint(n, nr.steps, nr.layers, absRoot, inputs)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", n, err)
+	}
+	parts := []string{fingerprint}
+	for _, dep := range p.edges[n] {
+		parts = append(parts, chain[dep])
+	}
+	sort.Strings(parts[1:])
+	return cache.Fingerprint(parts...), nil
+}
+
+// cacheHit reports whether a warm cache entry exists for n whose closure
+// hash matches and whose generates outputs are all present and unchanged.
+func (p *Plan) cacheHit(n Node, nr nodeRun, closure string) (bool, error) {
+	if !nr.cacheable || p.Force {
+		return false, nil
+	}
+	stored, ok := p.Cache.Get(n.String())
+	if !ok || stored.Hash != closure {
+		return false, nil
+	}
+	return outputsIntact(nr.projectDir, nr.generates, stored)
+}
+
+func outputsIntact(projectDir string, generates []string, stored cache.Entry) (bool, error) {
+	if len(generates) == 0 {
+		return true, nil
+	}
+	outHash, present, err := cache.HashOutputs(projectDir, generates)
+	if err != nil {
+		return false, err
+	}
+	return present && outHash == stored.Outputs, nil
+}
+
+// buildEntry builds the cache entry to record after a successful run of a
+// cacheable node. If a generates pattern is unmatched, Outputs is left empty
+// so the entry can never hit as a warm cache entry.
+func buildEntry(projectDir string, generates []string, closure string) (cache.Entry, error) {
+	entry := cache.Entry{Hash: closure}
+	if len(generates) > 0 {
+		outHash, present, err := cache.HashOutputs(projectDir, generates)
+		if err != nil {
+			return cache.Entry{}, err
+		}
+		if present {
+			entry.Outputs = outHash
+		}
+	}
+	return entry, nil
+}
+
+// executeSerial runs the plan in topological order with live stdio and
+// immediate fail-fast — the original smith execution model.
+func (p *Plan) executeSerial(ctx context.Context, r Runner, absRoot string, out io.Writer) (Stats, error) {
+	var stats Stats
 	chain := map[Node]string{} // closure hashes of processed nodes
 	changed := false
 	for _, n := range p.order {
-		rt := p.resolved[n.Project]
-		t := rt.ByTarget[n.Target]
-		dir := absRoot
-		// The manifest's working_dir overrides the type's (same two values);
-		// empty means inherit, and a type omitting it defaults to project.
-		workingDir := t.WorkingDir
-		if m := p.projects[n.Project].Manifest.WorkingDir; m != "" {
-			workingDir = projecttype.WorkingDir(m)
-		}
-		if workingDir != projecttype.WorkingDirRepo {
-			dir = filepath.Join(absRoot, filepath.FromSlash(p.dirs[n.Project]))
-		}
-		params := p.params[n.Project]
-		// A namespaced target renders against its owning include's param
-		// scope, never the main types'.
-		if ns := rt.IncludeNamespace(n.Target); ns != "" {
-			params = p.includeParams[n.Project][ns]
-		}
-		// Phase B: steps and environment values render against the merged
-		// params PLUS the reserved computed vars (computed wins on the
-		// (impossible) collision, by construction). SMITH_TYPE_DIR is the
-		// owning type's installed dir for this target.
-		context := make(map[string]string, len(params)+len(ReservedTemplateVars))
-		for key, value := range params {
-			context[key] = value
-		}
-		for key, value := range ComputedVars(absRoot, p.projects[n.Project], rt.Dirs[ref(t)], p.CliArgs) {
-			context[key] = value
-		}
-
-		var steps []string
-		for _, step := range t.Targets[n.Target].Steps {
-			rendered, err := projecttype.RenderTemplate(step, context)
-			if err != nil {
-				return stats, fmt.Errorf("%s: rendering step: %w", n, err)
-			}
-			steps = append(steps, rendered)
-		}
-
-		layers, err := p.stepLayers(n, rt, t, context)
+		nr, err := p.prepareNode(n, absRoot)
 		if err != nil {
-			return stats, fmt.Errorf("%s: building environment: %w", n, err)
+			return stats, err
 		}
-
-		// The closure hash chains this run's prerequisite hashes, so a dirty
-		// prerequisite dirties its dependents. Inputs and generates resolve
-		// against the project directory regardless of working_dir.
-		tgt := t.Targets[n.Target]
-		projectDir := filepath.Join(absRoot, filepath.FromSlash(p.dirs[n.Project]))
-		closure := ""
-		cacheable := p.Cache != nil && len(tgt.Inputs) > 0 && manifestCacheEnabled(p.projects[n.Project].Manifest.Cache, n.Target)
-		if p.Cache != nil {
-			fingerprint, err := p.fingerprint(n, steps, layers, absRoot, tgt.Inputs)
-			if err != nil {
-				return stats, fmt.Errorf("%s: %w", n, err)
-			}
-			parts := []string{fingerprint}
-			for _, dep := range p.edges[n] {
-				parts = append(parts, chain[dep])
-			}
-			sort.Strings(parts[1:])
-			closure = cache.Fingerprint(parts...)
+		closure, err := p.computeClosure(n, nr, absRoot, chain)
+		if err != nil {
+			return stats, err
 		}
-		if cacheable && !p.Force {
-			if stored, ok := p.Cache.Get(n.String()); ok && stored.Hash == closure {
-				outputsOK := true
-				if len(tgt.Generates) > 0 {
-					outHash, present, err := cache.HashOutputs(projectDir, tgt.Generates)
-					if err != nil {
-						return stats, fmt.Errorf("%s: %w", n, err)
-					}
-					outputsOK = present && outHash == stored.Outputs
-				}
-				if outputsOK {
-					fmt.Fprintf(out, "%s%s\n", p.Style.Header(fmt.Sprintf("==> %s", n)), p.Style.Dim(" (cached)"))
-					chain[n] = closure
-					stats.Cached++
-					continue
-				}
-			}
+		hit, err := p.cacheHit(n, nr, closure)
+		if err != nil {
+			return stats, fmt.Errorf("%s: %w", n, err)
+		}
+		if hit {
+			fmt.Fprintf(out, "%s%s\n", p.Style.Header(fmt.Sprintf("==> %s", n)), p.Style.Dim(" (cached)"))
+			chain[n] = closure
+			stats.Cached++
+			continue
 		}
 
 		fmt.Fprintf(out, "%s\n", p.Style.Header(fmt.Sprintf("==> %s", n)))
-		env := append(os.Environ(), layers...)
+		env := append(os.Environ(), nr.layers...)
 		nodeStart := time.Now()
 		runErr := func() error {
-			for _, step := range steps {
+			for _, step := range nr.steps {
 				if !p.Silent {
 					fmt.Fprintf(out, "%s\n", p.Style.Green("$ "+step))
 				}
 				opts := runner.Interactive()
-				opts.Dir = dir
+				opts.Dir = nr.dir
 				opts.Env = env
 				if err := r.Run(ctx, opts, "sh", "-c", step); err != nil {
 					return fmt.Errorf("%s: %w", n, err)
@@ -811,7 +893,6 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 			if changed {
 				_ = p.saveCache(absRoot)
 			}
-			stats.Duration = time.Since(started)
 			return stats, runErr
 		}
 		fmt.Fprintf(out, "%s\n", p.Style.Green(fmt.Sprintf("✓ %s (%s)", n, term.FormatDuration(elapsed))))
@@ -819,16 +900,10 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 		if closure != "" {
 			chain[n] = closure
 		}
-		if cacheable {
-			entry := cache.Entry{Hash: closure}
-			if len(tgt.Generates) > 0 {
-				outHash, present, err := cache.HashOutputs(projectDir, tgt.Generates)
-				if err != nil {
-					return stats, fmt.Errorf("%s: %w", n, err)
-				}
-				if present {
-					entry.Outputs = outHash
-				}
+		if nr.cacheable {
+			entry, err := buildEntry(nr.projectDir, nr.generates, closure)
+			if err != nil {
+				return stats, fmt.Errorf("%s: %w", n, err)
 			}
 			p.Cache.Put(n.String(), entry)
 			changed = true
@@ -836,11 +911,9 @@ func (p *Plan) Execute(ctx context.Context, r Runner, repoRoot string, out io.Wr
 	}
 	if changed {
 		if err := p.saveCache(absRoot); err != nil {
-			stats.Duration = time.Since(started)
 			return stats, err
 		}
 	}
-	stats.Duration = time.Since(started)
 	return stats, nil
 }
 

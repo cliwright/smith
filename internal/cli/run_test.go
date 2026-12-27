@@ -569,7 +569,7 @@ func TestRunTooManyArguments(t *testing.T) {
 	}
 }
 
-func TestRunParallelWarning(t *testing.T) {
+func TestRunParallelExecutes(t *testing.T) {
 	repo := t.TempDir()
 	twoLibsFixture(t, repo)
 	t.Chdir(repo)
@@ -580,11 +580,18 @@ func TestRunParallelWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if !strings.Contains(out, "warning: parallel execution not implemented yet; running serially") {
-		t.Errorf("output missing parallel warning:\n%s", out)
+	if strings.Contains(out, "parallel execution not implemented") {
+		t.Errorf("output still has not-implemented warning:\n%s", out)
 	}
 	if !slices.Equal(f.runs, []string{"echo test"}) {
-		t.Errorf("steps = %v, want serial execution regardless", f.runs)
+		t.Errorf("steps = %v, want [echo test]", f.runs)
+	}
+	if !strings.Contains(out, "==> libs/alpha:test") {
+		t.Errorf("parallel output missing node block:\n%s", out)
+	}
+
+	if _, err := run(t, "run", "--parallel", "0", "libs", "alpha", "test"); err == nil || !strings.Contains(err.Error(), "--parallel must be at least 1") {
+		t.Errorf("--parallel 0 error = %v, want at-least-1 error", err)
 	}
 }
 
