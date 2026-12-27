@@ -162,13 +162,13 @@ directory next to the manifest. See
 
 ## required
 
-`required` declares what the outside world must provide for this project's
-targets to run — today: environment variables. The check runs at preflight,
-after dotenv loading and before any step: a variable must come from your
-shell (CI included) or a dotenv file. Type and manifest `environment`
-entries never satisfy a requirement — anything config can set, config
-should just set. A missing variable fails the whole run with an aggregated
-error naming the project, the variable, and its description.
+`required` declares environment variables that must be set before this
+project's targets run. Smith checks them at preflight, after loading dotenv
+files and before running any step. A variable is satisfied by the shell
+environment (including CI) or by a dotenv file. Type and manifest
+`environment` entries do not satisfy it: anything config can set, config
+should set directly. Smith collects all missing variables into one error
+naming the project, variable, and description.
 
 ```yaml
 required:

@@ -10,11 +10,15 @@ an empty directory to a published type. The field reference is
 smith new smith/std/type
 ```
 
-Answer the prompts for language, flavor, kind, and version. Smith renders
-the `smith/std/type` template into the `types/` root as a registry-layout tree
-(`types/python/acme/lib/…`) and checks that the scaffolded
-`project-type.json` agrees with where it landed. `types/` is added to
-`workspace.project_roots` if needed.
+Answer the prompts for language, flavor, kind, and version. To scaffold
+without a terminal (for example from a script or an agent), pass
+`--vars-file values.json` — see [Templates](templates.md#creating-a-project).
+
+Smith renders the `smith/std/type` template into the `types/` root as a
+registry-layout tree (`types/python/acme/lib/…`). It checks that the
+scaffolded `project-type.json` is valid and agrees with its path, then
+prints `next: smith smelt --type …`. `types/` is never added to
+`workspace.project_roots` — a type source tree is not a project.
 
 To start from a type that already exists instead of a blank skeleton, fork
 it — the published ingot is the complete type source, so fork fetches and
@@ -26,9 +30,10 @@ smith fork python/astral/lib --as python/acme/lib # rename: new lineage, version
 smith fork python/astral/lib --version 1          # pin an older published version
 ```
 
-The shadow form is the patch-upstream workflow — local registries resolve
-first, so the repo builds against your copy. The landed tree is validated and
-its `scripts/` printed for review: a local type is trusted implicitly.
+The shadow form is for patching a published type. Local registries resolve
+first, so the repo builds against your copy. Smith validates the landed
+tree and prints its `scripts/` for review. A type installed from a local
+path registry is trusted automatically at sync time.
 
 You can also create the tree by hand — a type is just a directory that
 looks like this:
@@ -38,10 +43,17 @@ types/python/acme/lib/
 ├── project-type.json
 ├── scripts/
 │   └── publish.sh          # optional
-└── help/
-    ├── project.md          # optional
-    └── build.md            # optional
+├── help/
+│   ├── project.md          # optional
+│   └── build.md            # optional
+└── template/               # optional bundled scaffold template
+    └── {{.PROJECT_NAME}}/
+        ├── jig.json
+        └── smith.yml
 ```
+
+`smith smelt` writes the versioned `.ingot`, `.ingot.sha256`, and
+`.metadata.json` files directly into this type directory.
 
 ## 2. Write the definition
 

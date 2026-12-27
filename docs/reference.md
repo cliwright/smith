@@ -4,15 +4,15 @@
 
 | Command | What it does |
 |---|---|
-| `smith init` | Create `.smith/repo.yml` (seeds roots and a registry) and an empty lock. No-op if the repo is already initialized. |
-| `smith new <language>/<flavor>/<kind>` | Scaffold a project from a jig template. Local path registries resolve first (the local `templates.path` override, else the type's smelted sidecar-verified ingot under `types.path`, else its unsmelted source `template/` tree), then remote ones in declared order: an index registry's catalog resolves the version and verifies the artifact against the catalog hash; a git registry reads the version from the published `project-type.json` and verifies the ingot against its `.sha256` sidecar. Kinds: `lib`, `tool`, `service`, `image`, `infra`, `type`. `--version N` picks the template version (default: latest); `--vars-file` renders non-interactively, `--var key=value` overrides single values. `type` scaffolds a project type instead of a project. |
+| `smith init` | Create `.smith/repo.yml` (seeds roots and a registry) and an empty `.smith/lock.json`. No-op with a message if `.smith/repo.yml` already exists. |
+| `smith new <language>/<flavor>/<kind>` | Render a jig template in-process (no hooks, no `PATH` tool needed). Resolution: local path registries first (`templates.path` override, else smelted sidecar-verified ingot under `types.path`, else unsmelted source `template/` at current version), then index and git registries in list order. Kinds map to roots: `lib`→`libs`, `tool`→`tools`, `service`→`services`, `image`→`images`, `infra`→`infra`, `type`→`types` (`type` scaffolds a type source tree and never adds `types/` to `project_roots`). Only `--vars-file <file.json>` (JSON object of string values) is non-interactive: omitting it prompts for every variable. `--var key=value` presets single values and overrides the vars file. `--version N` selects jig `v<N>` for `templates.path` or type version `N` for bundled templates (default latest/current). Never runs `smith sync` or `smith trust`. |
 | `smith fork <language>/<flavor>/<kind>` | Copy a published type into the repo's first local path registry as the starting point for authoring. Resolves registries like `smith new` and unpacks the whole verified ingot (an ingot is the complete type source). Without `--as` the tree lands under the fetched name and version and shadows the published type (local registries win); `--as <language>/<flavor>/<kind>` renames it, resetting the version to 1. `--version N` pins an older published version (default: latest). Refuses to overwrite an existing directory; validates the landed tree and prints its `scripts/` for review — local types are trusted implicitly. |
 | `smith sync [name@version …]` | Fetch types (ingot + hash sidecar) into `.smith/types/` and pin them in `.smith/lock.json`. With arguments, sync only those types. Unions fetched types' `tools` into `repo.yml`. |
 | `smith sync --force` | Delete the lock and `.smith/types/`, then rebuild from scratch. Takes no type arguments. |
-| `smith clean` | Remove `.smith/cache` (the dirty cache of target closure hashes). The next run re-executes everything and rebuilds it. Reports `removed .smith/cache` or that there was nothing to clean. |
+| `smith clean` | Remove `.smith/cache` (cached target closure and output hashes). The next run re-executes targets and rebuilds the cache. Does not delete build outputs. Reports `removed .smith/cache` or `nothing to clean`. |
 | `smith smelt --type <name>` / `smith smelt --all` | Pack registry types into their ingots + sidecars + metadata capsules, enforcing that path and file agree on the type name; the version comes from each `project-type.json`. `--validate` checks without writing. |
 | `smith doctor` | Probe every tool your repo needs (repo `tools` plus all type `tools`) as an aligned `✓/✗` table with parsed versions. Types may declare an explicit probe (`{"name", "command", "version_pattern"}`); the default is `<name> --version`. Non-zero exit when anything is missing. |
-| `smith version` | Print the Smith version. |
+| `smith --version` | Print the Smith binary version. |
 
 ## Seeing the repo
 
@@ -45,7 +45,7 @@ Installed types are untrusted by default, and a run that resolves an
 untrusted or stale type refuses to start — before anything executes —
 naming the types and pointing at `smith trust`. `smith sync` auto-trusts
 types fetched from a local `path` registry (they came from your own disk);
-remote git sources are never auto-trusted. Trust lives in per-user markers
+remote registries (index or git) are never auto-trusted. Trust lives in per-user markers
 under `.smith/trust/` (kept out of git by a fenced `.gitignore` block) and
 is bound to the content's hash: a re-sync that lands different bytes turns
 the marker stale and re-triggers the gate. `SMITH_AUTO_TRUST=1` bypasses
@@ -78,6 +78,14 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 | `smith help <ns> <name> <target>` | Target help: rendered steps, vars used, plus the type's `help/<target>.md`. |
 | `smith context` · `smith context <ns> <name>` · `smith context repo <alias>` | Print the resolved environment for the repo or one project/attachment instead of running. |
 
+## Help and agent guides
+
+| Command | What it does |
+|---|---|
+| `smith agents` | Print the agent onboarding guide embedded in this binary: model, trust rules, non-interactive scaffolding and runs, cache and `--parallel` behavior, orientation commands. Stable and offline. |
+| `smith docs` / `smith docs <page>` | With no page, list embedded documentation page names. With a page (`.md` optional), print it as raw markdown. Pages always match this binary's version. ADRs are on the web site. |
+| `smith help [<ns> [<name> [<target>]]]` | Project, namespace, target, or root help rendered as markdown through `$SMITH_MD_PAGER` (default `glow` if installed) and `$SMITH_PAGER` (default `$PAGER`, `less -R`, or `more`). Set `SMITH_MD_PAGER=cat SMITH_PAGER=cat` for unpaged output. |
+
 ## Global flags
 
 | Flag | Effect |
@@ -89,16 +97,19 @@ references are always namespaced (`<namespace>/<name>`). Runs accept
 
 ## Run output
 
-A run prints a header per node (`==> ns/name:target`, ` (cached)` when
+Serial runs print a header per node (`==> ns/name:target`, ` (cached)` when
 skipped), a `$` echo before each step (green on a terminal), a status line
-with duration (`✓` success, `✗` before the fail-fast abort), and a final
-summary — `ran N[, cached M][, skip reports] — 0.4s`, where `ran` counts
-executed nodes (prerequisites included). Colors are ANSI when stdout is a
-terminal and `NO_COLOR` is unset; piped output is plain.
+with duration (`✓` success, `✗` on failure), and a summary —
+`ran N[, cached M][, skip reports] — 0.4s`, where `ran` counts executed
+nodes (prerequisites included). Parallel runs (`--parallel N`, `N > 1`)
+print `(cached)` headers immediately and one captured block per node when
+it finishes, and drain in-flight nodes on failure. Colors are ANSI when
+stdout is a terminal and `NO_COLOR` is unset; piped output is plain.
 
 ## Rules the CLI follows
 
-- All output goes to stdout; runs are serial and fail-fast.
+- Normal output goes to stdout. Runs are serial by default; `--parallel N`
+  opts into concurrent scheduling.
 - Errors describe themselves and suggest the fix (`smith list`, `smith
   sync`); Smith never dumps a usage tree for runtime errors.
 - Reserved words live only after `run`: `repo` and `workflow` (synthetic

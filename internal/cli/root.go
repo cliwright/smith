@@ -38,7 +38,7 @@ closed word-count grammar — see "smith run --help". "tree", "list", and
 		Version:      version,
 	}
 	root.PersistentFlags().Int("parallel", 1,
-		"run N targets concurrently (default 1 = serial, deterministic output)")
+		"run N targets concurrently (default 1 = serial, live output)")
 	root.PersistentFlags().BoolP("force", "f", false,
 		"bypass the dirty cache: run every target even when its inputs are unchanged (successful runs still refresh the cache)")
 	root.PersistentFlags().Bool("silent", false,
@@ -61,6 +61,8 @@ closed word-count grammar — see "smith run --help". "tree", "list", and
 		newRunCmd(),
 		newHelpCmd(),
 		newContextCmd(),
+		newAgentsCmd(),
+		newDocsCmd(),
 	)
 	return root
 }

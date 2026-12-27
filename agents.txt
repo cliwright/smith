@@ -1,0 +1,141 @@
+smith — agent guide
+===================
+
+What smith is
+-------------
+Smith runs monorepo targets. A project is a directory with a `smith.yml`
+file inside one of the roots listed in `workspace.project_roots` in
+`.smith/repo.yml`.
+
+The manifest says what a project is: its name, its `type`, its dependencies
+(`depends_on`), its params, and its environment. A manifest contains no
+build commands.
+
+Build behavior lives in versioned project types named
+`<language>/<flavor>/<kind>@<version>`, for example `python/astral/lib@1`.
+A type's `project-type.json` defines named targets (`build`, `test`, ...)
+with ordered shell steps. Smith runs each step with `sh -c` in the project
+directory, or the repo root when `working_dir` is `repo`.
+
+A project has a canonical ref `<namespace>/<name>`. The namespace is the
+first segment of its directory path (`libs/auth` has namespace `libs`).
+
+Trust and safety
+----------------
+Type steps run arbitrary shell commands. Smith verifies type artifacts
+against `.smith/lock.json` before using them. Integrity is checked
+automatically; permission to execute is separate.
+
+- Remote types are untrusted until a user trusts them. Running an
+  untrusted type fails before any step runs.
+- Run `smith trust` to list installed types and their trust status. Run
+  `smith trust --all` to trust all installed types, or
+  `smith trust <language/flavor/kind@N>` to trust one. Inspect a type
+  first with `smith types <language/flavor/kind@N>`.
+- Types from a local `path` registry are trusted automatically on
+  `smith sync`. `smith fork` also moves remote source into a local
+  registry: read the copied scripts before running them.
+- Trust is bound to content hash. If a re-sync installs different bytes,
+  the type becomes untrusted again.
+- `SMITH_AUTO_TRUST=1` bypasses the trust gate without writing markers.
+  Use it in CI only. Do not set it in a user's shell profile.
+- Jig templates rendered by `smith new` are data only. Rendering has no
+  hooks and runs no template scripts.
+
+Running non-interactively
+-------------------------
+Assume you are not on a TTY. Avoid commands that prompt or page.
+
+- `smith init` initializes the current directory. It creates
+  `.smith/repo.yml` and `.smith/lock.json`. Run `smith new` afterwards to
+  scaffold a project.
+- `smith new <language>/<flavor>/<kind>` prompts for template variables
+  when `--vars-file` is absent. Only `--vars-file` disables prompting.
+  Passing `--var key=value` alone still prompts for other variables, and
+  interactive answers override `--var` values.
+  Use a JSON file of string values:
+
+      # values.json: {"PROJECT_NAME": "payments"}
+      smith new python/std/lib --vars-file values.json
+
+  To accept template defaults without prompts, pass a file containing `{}`
+  with `--vars-file`. `jig` requires a `PROJECT_NAME` variable to exist in
+  the template manifest. `--version N` pins a version.
+- Scaffolding is not setup. After `smith new`, run `smith sync` to fetch
+  the type and pin it in the lock. Remote types also need `smith trust`
+  before they can run. `smith new` never adds `types/` to
+  `workspace.project_roots` when scaffolding a `type`.
+- `smith help` renders markdown through a renderer and pager (`glow`,
+  `less`, or `more` by default). To print help without external tools or
+  paging, use `SMITH_MD_PAGER=cat SMITH_PAGER=cat`. For plain CLI flags,
+  prefer `smith <command> --help` or `smith docs <page>`.
+
+Typical workflow in an existing repo
+-----------------------------------
+1. Orient: `smith list -p` lists projects. `smith list --all` lists every
+   target ref as `ns/name:target`. `smith tree` shows dependencies.
+2. Check tools: `smith doctor` reports missing tools on `PATH`. Smith never
+   installs toolchains.
+3. Sync if types are missing or stale: `smith sync`. Check trust with
+   `smith trust` and run `smith trust --all` only if you accept the
+   installed code.
+4. Run targets:
+      smith run test
+      smith run libs test
+      smith run libs auth test
+      smith run workflow <name> <target>
+   Prerequisites in the DAG always run first.
+5. Forward arguments to the underlying tools after `--`. Smith packs them
+   shell-quoted into `$SMITH_CLI_ARGS` and template `{{.SMITH_CLI_ARGS}}`:
+
+      smith run libs auth test -- -k refunds
+
+Caching and parallel runs
+-------------------------
+- A type target is cacheable only if it declares `inputs` in
+  `project-type.json`. A target with no `inputs` always runs. Skipping is
+  marked `(cached)`.
+- If the target also declares `generates`, Smith skips it only when every
+  `generates` pattern still matches a file and the content hash matches.
+  Deleting build outputs therefore re-triggers the build.
+- Projects can opt specific targets out in `smith.yml` with `cache:
+  {<target>: false}`. Dependents still use its closure hash.
+- `--force` (`-f`) on run commands bypasses all cache reads. Successful
+  runs still refresh the cache. Note `smith sync --force` is different: it
+  wipes the lock and `.smith/types` to re-fetch types.
+- `smith clean` deletes `.smith/cache` only. It does not delete project
+  build outputs. Cleaning outputs is a type's `clean` target's job.
+- `--parallel N` runs N ready nodes concurrently. Default is `1` (serial,
+  live output, immediate fail-fast). For `N > 1`, steps get `/dev/null`
+  as stdin and output is printed as one block per node on completion.
+  Never run interactive targets with `--parallel > 1`. On failure, parallel
+  runs stop starting new nodes and let running nodes finish. `N < 1` is an
+  error. `depends_on` edges are the ordering and safety contract: do not
+  parallelize targets that write the same files or shared virtualenv.
+
+Environments and context
+------------------------
+- `--env <name>` (or `$SMITH_ENV`) selects `dotenv/.<name>.env` overlays at
+  levels with `dotenv: true` and exports `SMITH_ENV` to steps. Selecting an
+  environment with no overlay anywhere is a hard error. Missing dotenv
+  files themselves are skipped.
+- `smith context` and `smith context <ns> <name>` print Smith's resolved
+  environment layers with their sources, and annotate missing
+  `required.env` variables. The process environment is excluded from this
+  view.
+
+Discovering more
+----------------
+This guide is stable on purpose. It omits flag details so it does not go
+stale. Use these commands for exact details from your binary:
+
+    smith --help
+    smith <command> --help
+    smith docs              list embedded documentation pages
+    smith docs <page>       print one page as markdown (for example reference, smith-yml, project-types)
+
+`smith docs` pages are embedded in this binary and always match its version.
+They need no network access. The ADRs explain design rationale on the web
+site: https://smith.cliwright.dev
+
+Source repository and issues: https://github.com/cliwright/smith

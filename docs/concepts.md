@@ -60,7 +60,8 @@ See [Project types](project-types.md).
 A target is a named list of shell commands. Types define them; you run
 them. Names match `^[a-z][a-z0-9-]*$` with one optional dot segment, so
 tooling types can group related targets: `env.get`, `env.put`. A target may
-carry a one-line description, which shows up in `smith <name> list`.
+carry a one-line description, which shows up in
+`smith list <namespace> <project>`.
 
 ## Dependencies
 
@@ -84,20 +85,21 @@ and references to missing targets are hard errors.
 
 ## Registries, locks, and custody
 
-Types and templates come from [registries](registries.md) listed in
-`repo.yml`. A registry serves each type as an *ingot* (a packed archive)
-plus a `.sha256` sidecar. Custody runs in three steps, and each step checks
-the previous one:
+Types come from [registries](registries.md) listed in `repo.yml` as packed
+archives called *ingots*. Templates for `smith new` ship inside those
+ingots, or in a local `templates.path` directory. Custody has three links:
 
-1. **Sidecar.** The publisher hashes the ingot.
-2. **Lock.** `smith sync` verifies the fetched ingot against the sidecar
-   and pins its hash in `.smith/lock.json`.
+1. **Registry hash.** A `.sha256` sidecar (for `path` and `git` sources) or
+   the catalog entry (for `index` sources) holds the ingot's sha256.
+2. **Lock.** `smith sync` verifies the fetched ingot against that hash and
+   pins it in `.smith/lock.json`.
 3. **Installed copy.** On every run, Smith checks that the ingot in
-   `.smith/types/` matches the lock and that the unpacked files match the
+   `.smith/types/` matches the lock and that unpacked files match the
    ingot.
 
-Any mismatch is a loud error that points at `smith sync`. Smith never runs
-a type that has changed behind your back.
+Any mismatch is a hard error pointing at `smith sync`. Integrity does not
+grant permission to run: remote types also need `smith trust` before they
+execute (local `path` types are trusted at sync).
 
 ## Repo targets (attachments)
 

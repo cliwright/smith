@@ -50,27 +50,34 @@ project-type.json says: build = these steps, test = these steps
   dependencies merge into one graph. Smith runs targets in topological
   order and stops at the first failure.
 - **One command surface.** `smith run build` builds every project that has
-  a `build` target, wherever it lives, in the right order. The same verb
-  addresses one project, one namespace, or the whole repo — word count
-  picks the scope.
-- **Environments.** An `--env` selector picks dotenv overlays and reaches
-  steps as `$SMITH_ENV`, so the same target can target dev or prod.
-- **Honest types.** Every type carries a hash from the registry to your lock
-  file to the installed copy. A changed or corrupted type is a loud error,
-  never a silent swap.
+  a `build` target, in dependency order. The same verb addresses one
+  project, one namespace, or the whole repo — word count picks the scope.
+- **Parallel runs.** Runs are serial by default. Pass `--parallel N` to run
+  independent branches of the graph concurrently.
+- **Environments.** An `--env` selector picks dotenv overlays and sets
+  `$SMITH_ENV` for steps. One target can then serve different environments.
+- **Verified types.** Every type carries a hash from the registry to your
+  lock file to the installed copy. A changed or corrupted type is a hard
+  error.
 
 ## Who Smith is for
 
 - Platform teams who ship shared libraries, services, images, and
   infrastructure from one repo and want one way to build and deploy them.
-- Teams who want "how we build things" written down as versioned, testable
-  types instead of wiki pages.
-- Anyone with a polyglot monorepo who is tired of maintaining a Makefile
-  per project.
+- Teams who want build behavior stored as versioned, testable types
+  instead of wiki pages.
+- Anyone maintaining a polyglot monorepo with per-project build scripts.
+
+## For agents
+
+Run `smith agents` for a short onboarding guide to using Smith from an
+agent or script. Run `smith docs` to list documentation pages embedded in
+the binary, and `smith docs <page>` to print one as markdown. Both always
+match the version of the binary you are running.
 
 ## Where to next
 
-- [Getting started](getting-started.md) — a working repo in five commands
-- [Core concepts](concepts.md) — the mental model in one page
+- [Getting started](getting-started.md) — a repo from scratch
+- [Core concepts](concepts.md) — namespaces, types, targets, environments
 - [Bring your own tools](bring-your-own-tools.md) — why Smith installs nothing
-- [Command reference](reference.md) — every command, one line each
+- [Command reference](reference.md) — commands, flags, and global options

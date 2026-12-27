@@ -26,7 +26,8 @@ nav = [
     { "Project types" = "authoring-types.md" },
     { "Templates" = "authoring-templates.md" }
   ] },
-  { "Command reference" = "reference.md" }
+  { "Command reference" = "reference.md" },
+  { "ADRs" = "adr/index.md" }
 ]
 
 [project.theme]

@@ -11,38 +11,36 @@ registries:
     types:     { index: https://smith.registry.cliwright.dev/registry.json }
 ```
 
-A path-backed (local) registry may additionally carry a `templates` source
-— a local jig templates directory that `smith new` renders from. Remote
-registries have no templates section: templates ship inside the ingots
-themselves.
+A local path registry may also declare a `templates.path` source. This is a
+local jig templates directory used by `smith new`. Remote registries have no
+separate `templates` section: their templates ship inside their ingots.
 
-Local registries win, always. Path sources resolve before remote ones
-(index or git) regardless of where they appear in the list — your
-in-progress local type is never shadowed by the published one. Within each
-class, declared order is priority: Smith asks each registry in order and
-stops at the first one that has the type.
+Resolution order is fixed by source kind. Path sources resolve before
+index and git sources, regardless of list order. Within each group, Smith
+uses declared list order. Smith stops at the first registry that provides
+the type. An in-progress local type shadows a published one with the same
+name.
 
 ## Three kinds of source
 
 **`index` — a static registry catalog served over HTTPS.** The default
-public registry. Smith fetches the catalog (`registry.json`, mapping
-`name@version` to an artifact URL plus its sha256) once per registry per
-sync — sync always goes to the network, there is no index cache on this
-path — resolves the type, downloads the artifact, and verifies it against
-the index hash. The catalog entry plays the sidecar's role.
+public registry uses this kind. Smith fetches `registry.json` once per
+sync. The catalog maps `name@version` to an artifact URL and its sha256
+hash. Sync fetches the artifact and verifies it against that catalog hash.
+There is no local index cache, so sync always fetches the catalog.
 
 **`git` — a GitHub repository.** Smith fetches over plain HTTPS from the
-repo's default branch: no clone, no GitHub API, no commit pinning. For
-each type it makes exactly two requests — the packed artifact and its hash
-sidecar. Anything that is not a `github.com` URL is rejected today.
+repository's default branch. It does not clone the repository or pin a
+commit. Each type fetch makes two requests: the packed ingot and its
+`.sha256` sidecar. Only `github.com` URLs are accepted.
 
-**`path` — a local directory.** The directory must already be in registry
-layout (what `smith smelt` produces). Smith reads it in place; relative
-paths resolve against the repo root. A missing file is the local
-equivalent of a 404: Smith moves on to the next registry.
+**`path` — a local directory.** The directory uses registry layout, which
+`smith smelt` produces. Smith reads files in place. Relative paths resolve
+against the repository root. A missing artifact is treated like a 404:
+Smith tries the next registry.
 
-If no registry has the type, the run stops with a clear error. Smith
-never guesses and never falls back to an unofficial source.
+If no registry has the type, Smith stops with an error listing what it
+looked for.
 
 ## Browsing a registry
 
@@ -61,42 +59,56 @@ trusted.
 
 ## Registry layout
 
-A registry is a directory tree:
+A type's current source lives at `<language>/<flavor>/<kind>/`. The version
+is stored in `project-type.json`, not in a path directory:
 
 ```text
-python/astral/lib/v1/
-├── project-type.json          # the type definition
-├── project-type.json.sha256   # the publisher's hash of the definition
-├── python-astral-lib@v1.ingot        # the packed artifact
-└── python-astral-lib@v1.ingot.sha256 # the publisher's hash of the artifact
+python/astral/lib/
+├── project-type.json                  # current source, declares "version": 1
+├── scripts/                           # optional files packed into the ingot
+├── help/                              # optional help pages packed into the ingot
+├── template/                          # optional bundled scaffold template
+├── python-astral-lib@v1.ingot         # smelted artifact for version 1
+├── python-astral-lib@v1.ingot.sha256  # sha256 sidecar for version 1
+└── python-astral-lib@v1.metadata.json # metadata capsule for version 1
 ```
 
-The version lives in the path (`v1`) and in the file (`"version": 1`), and
-the two must agree — `smith smelt` enforces this. Types are immutable by
-policy: a published version never changes. A change ships as a new `v2`
-directory.
+The last three path segments (`python/astral/lib`) must equal `name` in
+`project-type.json`. `smith smelt` checks this and fails on a mismatch.
+
+To publish a new version, bump `"version"` in `project-type.json` and run
+`smith smelt` again. Smelt writes the new versioned ingot, sidecar, and
+metadata capsule beside the old ones. Older ingots stay on the shelf, so
+consumers pinned to an older version can still fetch it.
+
+Git registries use this same `<language>/<flavor>/<kind>/` layout. Smith
+reads `project-type.json` to find the current version, then fetches
+`<language>/<flavor>/<kind>/<flat>@v<N>.ingot` and its `.sha256`. Index
+registries do not need a fixed directory tree: their catalog names the
+artifact URLs directly.
 
 ## The ingot
 
-An *ingot* is the packed form of a type: a tar archive of the type
-directory — `project-type.json`, plus `scripts/` and `help/` when present.
-Sidecars and older artifacts are never packed. The archive is
-reproducible: packing the same tree twice gives byte-identical output, so
-its hash is stable. The file name flattens slashes to dashes:
+An *ingot* is the packed form of a type. It is a tar archive of
+`project-type.json` plus `scripts/`, `help/`, and `template/` when present.
+Sidecars, metadata capsules, and older `.ingot` files are never packed.
+Packing is reproducible: packing the same files twice produces identical
+bytes. The file name replaces slashes with dashes and adds `@v<N>`:
 `python-astral-lib@v1.ingot`.
 
 The ingot is the unit of distribution, installation, and verification.
-`project-type.json` is the unit you author and read; the ingot is how it
-travels.
+`project-type.json` is what you author. The ingot is what Smith ships and
+runs.
 
 ## Chain of custody
 
-Smith tracks every type from publisher to run in three steps, and checks
+Smith tracks every type from publisher to run in three steps and checks
 each link:
 
-1. **Sidecar.** The publisher runs `smith smelt`, which writes the ingot
-   and its `.sha256` sidecar. `smelt` refuses a tree whose path and file
-   disagree about the type's name or version.
+1. **Sidecar.** The publisher runs `smith smelt`. Smelt writes the ingot,
+   its `.sha256` sidecar, and its `.metadata.json` capsule. For `path` and
+   `git` sources, the `.sha256` sidecar is the hash check. For `index`
+   sources, the catalog's sha256 is the hash check.
 2. **Lock.** `smith sync` fetches ingot + sidecar, verifies the hash,
    installs the type into `.smith/types/python/astral/lib@v1/` (artifact
    plus unpacked files), and pins the ingot's hash in
@@ -152,8 +164,9 @@ your organization's GitHub repo; a `path` source can be any directory on
 disk. List your private registry first and public ones as fallback, or
 keep everything local.
 
-The `path` source doubles as the development loop for type authors: run
-`smith new smith/type` to scaffold, `smith smelt --type …` to pack, then
-point a `types.path` registry at the tree and sync straight off disk. The
-same repo consumes the type before anything is pushed anywhere. See
-[Author a project type](authoring-types.md).
+The `path` source is the development loop for type authors. Run
+`smith new smith/std/type` to scaffold a type tree, then run
+`smith smelt --type <language/flavor/kind>` to pack it. Point a `types.path`
+registry at the tree and run `smith sync`. You can test the type in the
+same repo before pushing it anywhere. Local path types are trusted at
+install time. See [Author a project type](authoring-types.md).
