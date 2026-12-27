@@ -30,7 +30,7 @@ type trackedRunner struct {
 	stdinNil   bool
 	hooks      map[string]func()
 	failOn     map[string]error
-	writeFiles map[string]map[string]string // dir -> map rel file -> content
+	writeStepFiles map[string]map[string]string // step -> map rel file -> content
 	writeIO    bool
 }
 
@@ -69,8 +69,8 @@ func (t *trackedRunner) Run(_ context.Context, opts runner.Options, _ string, ar
 	if failErr != nil {
 		return failErr
 	}
-	if t.writeFiles != nil {
-		if files, ok := t.writeFiles[opts.Dir]; ok {
+	if t.writeStepFiles != nil {
+		if files, ok := t.writeStepFiles[step]; ok {
 			for rel, content := range files {
 				p := filepath.Join(opts.Dir, filepath.FromSlash(rel))
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -421,8 +421,9 @@ func TestParallelCacheParityWithSerial(t *testing.T) {
 		plan.Cache = store
 		plan.Parallel = parallel
 		plan.Force = force
-		r := &trackedRunner{writeFiles: map[string]map[string]string{
-			projectDir(root): {"dist1/app": "one", "dist2/app": "two"},
+		r := &trackedRunner{writeStepFiles: map[string]map[string]string{
+			"build1": {"dist1/app": "one"},
+			"build2": {"dist2/app": "two"},
 		}}
 		stats, err := plan.Execute(context.Background(), r, root, &strings.Builder{})
 		if err != nil {
