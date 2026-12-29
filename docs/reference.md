@@ -22,7 +22,7 @@
 | `smith list <ns>` | List one namespace's projects, annotated with their smith.yml descriptions. `smith list repo` lists the repo attachments. |
 | `smith list <ns> <name>` / `smith list repo <alias>` | List one project's (or attachment's) targets: a ` -- ns/name - description -- ` banner (bold on a terminal) then a `targets:` section with indented `name -- description` lines. |
 | `smith list --projects` / `-p` | Print every discovered project as its `<ns>/<name>` ref, sorted, annotated with its smith.yml `description:` when set. Cheap discovery only. |
-| `smith list --all` | Print every target in the workspace as `ns/name:target` lines (grep-able index; machine-plain). Resolves types; needs a synced lock. |
+| `smith list --all` | Print every target in the workspace as `ns/name:target` lines (attachments as `repo/<alias>:target`; grep-able index; machine-plain). Resolves types; needs a synced lock. |
 | `smith tree` | Print the discovered repo: roots, projects, type refs, dependencies. |
 | `smith tree <ns>` | Print one namespace's directory subtree. |
 | `smith tree <ns> <name>` | Print the dependency tree rooted at the project — "what I need". Pure manifest inspection; repeated subtrees expand once, later occurrences are marked `(seen above)`. `--plain` prints the closure as a flat dependency-first list (leaves first, seed last). |

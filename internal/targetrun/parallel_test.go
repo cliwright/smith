@@ -22,16 +22,16 @@ import (
 // completed steps, and per-step hooks. Writes tagged output to opts.Stdout
 // and opts.Stderr to exercise capture.
 type trackedRunner struct {
-	mu         sync.Mutex
-	active     int
-	maxActive  int
-	completed  []string
-	started    []string
-	stdinNil   bool
-	hooks      map[string]func()
-	failOn     map[string]error
+	mu             sync.Mutex
+	active         int
+	maxActive      int
+	completed      []string
+	started        []string
+	stdinNil       bool
+	hooks          map[string]func()
+	failOn         map[string]error
 	writeStepFiles map[string]map[string]string // step -> map rel file -> content
-	writeIO    bool
+	writeIO        bool
 }
 
 func (t *trackedRunner) Run(_ context.Context, opts runner.Options, _ string, args ...string) error {

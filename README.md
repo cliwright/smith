@@ -75,7 +75,7 @@ Monorepo tools usually demand you adopt *their* world: a build language
 3. `smith sync` fetches pinned types (packed *ingots* with hash sidecars)
    into `.smith/types/` and records them in a checked-in lock file — a clone
    of your repo builds with zero setup.
-4. `smith <project> <target>` runs the type's steps in the project directory,
+4. `smith run <ns> <name> <target>` runs the type's steps in the project directory,
    project dependencies first. Hash mismatches anywhere in the custody chain
    (sidecar → lock → installed) are loud errors, never silent swaps.
 

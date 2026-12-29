@@ -112,7 +112,7 @@ that. `--downstream` answers the reverse question: "I changed this project
 it: `tree` shows the set, `run` executes over it.
 
 ```sh
-smith tree libs/oranges --downstream        # what needs oranges, as a tree
+smith tree libs oranges --downstream        # what needs oranges, as a tree
 smith run libs oranges test --downstream    # run test over that line
 ```
 
@@ -223,7 +223,7 @@ automatically at install time; remote git sources are never auto-trusted.
 `SMITH_AUTO_TRUST=1` bypasses the gate — the CI escape hatch, set it in the
 workflow environment rather than a shell profile. Inspection never blocks
 on trust: `smith trust` lists statuses, `smith types` annotates them,
-`smith doctor` reports them as findings, and `tree` / `list` / `show` /
+`smith doctor` reports them as findings, and `tree` / `list` / `help` /
 `context` stay usable on an untrusted repo — looking is part of deciding.
 
 ## Passing arguments: `--`

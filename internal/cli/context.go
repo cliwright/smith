@@ -1,10 +1,10 @@
 package cli
 
 // The context command prints the resolved, annotated effective environment
-// for an addressed scope instead of running anything — walking the repo one
-// level per argument like list and help: bare for the repo view, then
-// <namespace> <project> for one project (or repo <alias> for an
-// attachment). It shares the run's resolution machinery — selector
+// for an addressed scope instead of running anything: bare for the repo
+// view, `<namespace> <project>` for one project, or `repo <alias>` for an
+// attachment (a lone namespace is rejected — context has no per-namespace
+// view). It shares the run's resolution machinery — selector
 // resolution, lock-verified types, param merging, dotenv loading, the
 // overlay error policy — so what it prints is what a step would see. The os
 // environment layer is deliberately excluded: `env` shows that, and context
@@ -38,7 +38,7 @@ type envEntry struct {
 // smith context repo schemas         an attachment's view
 func newContextCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "context [<namespace> [<project>]]",
+		Use:   "context [<namespace> <project> | repo <alias>]",
 		Short: "Print the resolved environment for a scope instead of running",
 		Long: `Print the resolved, annotated environment a run would see — the
 selector, the dotenv layers, type and manifest environment, and the
@@ -88,7 +88,7 @@ func runContext(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("unknown namespace %q (namespaces: %s)", ns, strings.Join(rc.namespaces(), ", "))
 	}
 	if len(args) > 2 {
-		return fmt.Errorf("too many arguments: %s (grammar: smith context [<namespace> [<project>]])", strings.Join(args, " "))
+		return fmt.Errorf("too many arguments: %s (grammar: smith context [<namespace> <project> | repo <alias>])", strings.Join(args, " "))
 	}
 	p, ok := projectByRef(rc.projects, ns+"/"+args[1])
 	if !ok {

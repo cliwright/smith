@@ -65,7 +65,7 @@ Resolution order, first hit wins:
 2. The `$SMITH_ENV` variable in your shell
 3. `smith_env.default` in `.smith/repo.yml`
 
-So `smith deploy --env prod` beats everything; without the flag, `SMITH_ENV=prod smith deploy` does the same; with neither, the repo default
+So `smith run deploy --env prod` beats everything; without the flag, `SMITH_ENV=prod smith run deploy` does the same; with neither, the repo default
 applies. Names match `^[a-z][a-z0-9_-]*$` (lowercase letters, digits,
 underscores, hyphens). When no environment is selected, no overlay loads
 and `$SMITH_ENV` stays unset — a run without `--env` behaves exactly as it
@@ -209,7 +209,7 @@ environment:
 ```
 
 ```sh
-smith api-image push --env prod
+smith run images api push --env prod
 ```
 
 The step sees `REGISTRY` from the repo overlay, `PUSH_POLICY` from the

@@ -49,8 +49,9 @@ func newHelpCmd() *cobra.Command {
 
 Namespace help is a markdown file at .smith/help/<namespace>.md; project
 help comes from the project's smith.yml help: key; types ship their own
-help/*.md. All of it renders through your pager ($SMITH_PAGER, $PAGER,
-glow -p, less, more).`,
+help/*.md. All of it renders through a markdown renderer ($SMITH_MD_PAGER,
+default glow when on PATH) and your pager ($SMITH_PAGER, $PAGER, less -R,
+more).`,
 		Args:         cobra.MaximumNArgs(3),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

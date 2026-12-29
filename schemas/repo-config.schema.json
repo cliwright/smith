@@ -89,7 +89,7 @@
       }
     },
     "repo_targets": {
-      "description": "Repo-level targets (\"attachments\"): named aliases bound to repo/<flavor>/<kind>@<version> types, run via `smith repo <name> <target>`. The alias is the grammar keyword. Declarative only — no inline commands; attachments cannot depend on projects (yet).",
+      "description": "Repo-level targets (\"attachments\"): named aliases bound to repo/<flavor>/<kind>@<version> types, run via `smith run repo <name> <target>` and listed via `smith list repo`. Declarative only — no inline commands; attachments cannot depend on projects (yet).",
       "type": "object",
       "additionalProperties": false,
       "patternProperties": {

@@ -11,7 +11,7 @@ name: payments
 type: python/astral/lib@1
 
 depends_on:
-  - auth
+  - libs/auth
 
 params:
   python_version: "3.13"
@@ -30,7 +30,7 @@ environment:
 | `help` | no | The project's own help text (markdown), shown by `smith help <ns> <name>` before the generated summary and the type's docs. |
 | `type` | yes | One type ref (`python/astral/lib@1`) or a list of refs for a multi-type project (deprecated — prefer `include`). |
 | `include` | no | Attached capability types under namespaces; targets become `<namespace>.<target>`. See [Type includes](#type-includes). |
-| `depends_on` | no | Projects that must build before this one. Sugar string or explicit mapping (below). |
+| `depends_on` | no | Projects that must build before this one, as `<namespace>/<name>` refs. Sugar string or explicit mapping (below). |
 | `exclude` | no | Targets from the composed type(s) this project does not get. See [Exclude](#exclude). |
 | `cache` | no | Per-target dirty-cache overrides, e.g. `build: false` to always run `build` here. See [Cache](#cache). |
 | `params` | no | Values for the type's parameters. Keys must exist on the type. |
@@ -46,20 +46,20 @@ Refs use `@1`; on disk the installed directory uses `@v1`
 
 ## Dependencies
 
-The sugar string names a project and means "its `build` runs before my
-`build`":
+The sugar string names a project by its namespaced `<namespace>/<name>`
+ref and means "its `build` runs before my `build`":
 
 ```yaml
 depends_on:
-  - auth            # auth:build before this:build
+  - libs/auth       # libs/auth:build before this:build
 ```
 
 The explicit form names any target pair:
 
 ```yaml
 depends_on:
-  - project: auth
-    targets: [build, lint]   # run on auth …
+  - project: libs/auth
+    targets: [build, lint]   # run on libs/auth …
     before: [test]           # … before this project's test
 ```
 
@@ -70,12 +70,14 @@ at the repo root:
 ```yaml
 depends_on:
   - repo: schemas
-    targets: [sync]          # run "smith repo schemas sync" …
+    targets: [sync]          # run "smith run repo schemas sync" …
     before: [build]          # … before this project's build
 ```
 
-Both lists default to `[build]`. Dependency names must match discovered
-projects (or declared `repo_targets` aliases for the repo form);
+Both lists default to `[build]`. Project dependencies must use the
+namespaced `<namespace>/<name>` ref — bare names fail discovery with a
+migration error. Refs must match discovered projects (or declared
+`repo_targets` aliases for the repo form);
 self-dependencies and dangling names fail discovery. Attachments are
 dependency leaves: they never declare `depends_on` of their own.
 
@@ -237,10 +239,12 @@ include:
     environment: { ZENSICAL_ENV: prod }   # extra vars for this include only
 ```
 
-`smith myproj changelog.build` runs the changelog type's `build`;
-`smith myproj changelog.build help` shows its help. If the included type
-wires its own `depends_on` (`release` ← `build`), the wiring prefixes
-along: `smith myproj changelog.release` runs `changelog.build` first.
+For a project at `libs/myproj`, `smith run libs myproj changelog.build`
+runs the changelog type's `build`, and
+`smith help libs myproj changelog.build` shows its help. If the included
+type wires its own `depends_on` (`release` ← `build`), the wiring prefixes
+along: `smith run libs myproj changelog.release` runs `changelog.build`
+first.
 
 An include runs in its **own scope**: its targets render against its own
 params (overridden inside the include entry, never the top-level `params:`

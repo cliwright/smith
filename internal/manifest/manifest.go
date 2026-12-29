@@ -247,8 +247,8 @@ func (d Dependency) Name() string {
 	return d.Project
 }
 
-// UnmarshalYAML accepts either the sugar scalar form ("- auth") or the
-// explicit mapping form ("- project: auth\n  targets: [test]" or
+// UnmarshalYAML accepts either the sugar scalar form ("- libs/auth") or the
+// explicit mapping form ("- project: libs/auth\n  targets: [test]" or
 // "- repo: schemas\n  targets: [sync]").
 func (d *Dependency) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind == yaml.ScalarNode {

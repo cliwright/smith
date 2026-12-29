@@ -2,7 +2,7 @@ version: "3"
 
 # The build task is an escape hatch for when the installed smith binary is
 # broken (e.g. a repo.yml schema change the old binary can't parse) and
-# `smith build smith` is therefore unusable. Task runs from this directory.
+# `smith run` is therefore unusable. Task runs from this directory.
 
 tasks:
   default:

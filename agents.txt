@@ -65,10 +65,12 @@ Assume you are not on a TTY. Avoid commands that prompt or page.
   the type and pin it in the lock. Remote types also need `smith trust`
   before they can run. `smith new` never adds `types/` to
   `workspace.project_roots` when scaffolding a `type`.
-- `smith help` renders markdown through a renderer and pager (`glow`,
-  `less`, or `more` by default). To print help without external tools or
-  paging, use `SMITH_MD_PAGER=cat SMITH_PAGER=cat`. For plain CLI flags,
-  prefer `smith <command> --help` or `smith docs <page>`.
+- Bare `smith help` and `smith <command> --help` print plain command help
+  directly (no pager). `smith help <ns> [<project> [<target>]]` renders
+  markdown through a renderer and pager (`glow`, `less`, or `more` by
+  default); to print it without external tools or paging, use
+  `SMITH_MD_PAGER=cat SMITH_PAGER=cat`. For plain command flags, prefer
+  `smith <command> --help` or `smith docs <page>`.
 
 Typical workflow in an existing repo
 -----------------------------------

@@ -28,8 +28,8 @@ type RepoConfig struct {
 	Tools      []string   `json:"tools,omitempty" yaml:"tools,omitempty"`
 	Workspace  Workspace  `json:"workspace" yaml:"workspace"`
 	// RepoTargets are repo-level targets ("attachments"): named aliases bound
-	// to repo/<flavor>/<kind>@<version> types, run via `smith repo <name>
-	// <target>`. The alias is the grammar keyword.
+	// to repo/<flavor>/<kind>@<version> types, run via `smith run repo <name>
+	// <target>` under the reserved `repo` namespace.
 	RepoTargets map[string]RepoTarget `json:"repo_targets,omitempty" yaml:"repo_targets,omitempty"`
 	// Dotenv enables loading environment files from the repo's dotenv/
 	// directory — dotenv/.env always, plus dotenv/.<env>.env when an
