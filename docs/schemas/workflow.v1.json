@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smith.cliwright.dev/schemas/workflow.v1.json",
+  "title": "Smith Workflow",
+  "description": "A named, ordered set of cross-component target runs — the release-choreography layer. Each workflow target is an ordered list of steps; a step maps one namespaced project reference (<namespace>/<name>) to the targets run there, in listed order. Ordering within each step still comes from the ordinary dependency closure (workflow files never declare dependencies). Lives as an arbitrary-named *.yml directly inside the repo's reserved workflows/ directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "targets"],
+  "properties": {
+    "version": {
+      "description": "File-format version. Always 1 for this schema.",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "Workflow name. Must be unique across the repository's workflows (enforced by smith at load, not expressible here).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "minLength": 1
+    },
+    "description": {
+      "description": "One-line purpose statement, shown in listings.",
+      "type": "string",
+      "minLength": 1
+    },
+    "targets": {
+      "description": "The workflow's runnable targets, e.g. 'ship'. Each value is an ordered list of steps; each step is a single-key mapping of a namespaced project reference to the targets run there in listed order. References are validated against discovered projects by smith at load.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "description": "One step: {namespace/project: [target, ...]}.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}

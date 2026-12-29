@@ -2,7 +2,7 @@
 
 A project type is the encoding of "how we build X". This page walks from
 an empty directory to a published type. The field reference is
-[Project types](project-types.md); here we cover the workflow.
+[Project types](project-types.md); here we cover the authoring process.
 
 ## 1. Scaffold
 
@@ -10,9 +10,15 @@ an empty directory to a published type. The field reference is
 smith new smith/std/type
 ```
 
-Answer the prompts for language, flavor, kind, and version. To scaffold
-without a terminal (for example from a script or an agent), pass
-`--vars-file values.json` — see [Templates](templates.md#creating-a-project).
+Answer the prompts for the new type's three-segment name (`PROJECT_NAME`,
+such as `python/acme/lib`). To scaffold without a terminal (for example
+from a script or an agent), pass `--vars-file values.json` containing
+`{"PROJECT_NAME": "python/acme/lib"}` — see
+[Templates](templates.md#scaffolding-a-project-type). `smith/std/type` is
+resolved from your configured registries like any other template; a repo
+using only `smith init`'s default public registry can also create the
+`types/<language>/<flavor>/<kind>/project-type.json` directory by hand
+until that template ships in the default registry.
 
 Smith renders the `smith/std/type` template into the `types/` root as a
 registry-layout tree (`types/python/acme/lib/…`). It checks that the
@@ -129,10 +135,21 @@ it overwrites the current version's artifacts.
 
 ## 5. Publish
 
-Copy the type directory — `project-type.json`, the ingot, its sidecar, the
-metadata capsule — into your registry repo, commit, push. That is the whole
-release. Consumers pick the type up with `smith sync`; the lock pins the
-hash the first time it installs.
+For a `git` registry, copy the type directory — `project-type.json`, the
+ingot, and its `.sha256` sidecar (plus `help/`, `scripts/`, or `template/`
+source if you like) — into your registry repo on the **`main`** branch,
+commit, and push. That is the whole release. (For an `index` registry,
+upload the `.ingot` to a release or file host and add its URL and bare
+sha256 to your `registry.json` — see
+[Publishing and sharing your own registries](registries.md#publishing-and-sharing-your-own-registries)
+for exact layouts and the `registry.json` format.)
+
+Consumers must list your registry in their `.smith/repo.yml` `registries:`
+(`{ git: https://github.com/you/smith-types }` or `{ index: https://… }`),
+then run `smith sync` to fetch and pin the hash, and `smith trust <ref>` (or
+`smith trust --all`) once they have vetted it — auto-trust applies only to
+local `path` registries, never to remote `git` or `index` sources. Until
+they add your registry, nothing resolves it.
 
 Published versions do not change. Fix a bug by bumping `"version": 2` in
 the same `project-type.json` and smelting again — the v1 ingot stays on the

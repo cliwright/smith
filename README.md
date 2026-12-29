@@ -57,6 +57,17 @@ Monorepo tools usually demand you adopt *their* world: a build language
   overlays and is exported to steps as `$SMITH_ENV` — the same switch your
   infra types use to pick tfvars files and backend configs.
 
+## When Smith fits — and when it doesn't
+
+Smith is for polyglot monorepos that want versioned, shareable build
+behavior, hash-pinned types with an explicit trust gate, and one `run`
+grammar — without adopting Starlark or a Node-based task runner. It runs
+shell steps on tools already on `PATH` and caches locally by content hash.
+It does **not** provide hermetic sandboxes, remote artifact caching, or
+Windows support. See the
+[comparison table](https://smith.cliwright.dev/#how-smith-compares-and-when-not-to-use-it)
+in the docs.
+
 ## How it works
 
 ```
@@ -70,7 +81,7 @@ Monorepo tools usually demand you adopt *their* world: a build language
 ```
 
 1. `smith init` seeds `.smith/repo.yml`; you declare *project roots*.
-2. `smith new python/std/lib` scaffolds a project from a jig template
+2. `smith new python/astral/lib` scaffolds a project from a jig template
    (`--version N` pins the template version; latest is the default).
 3. `smith sync` fetches pinned types (packed *ingots* with hash sidecars)
    into `.smith/types/` and records them in a checked-in lock file — a clone

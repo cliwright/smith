@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smith.cliwright.dev/schemas/project-type.v1.json",
+  "title": "Smith Project Type",
+  "description": "A versioned project-type definition from the registry (project-type.json). The type's directory must be <language>/<flavor>/<kind>/project-type.json matching name; the version comes from the file, not a directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "version", "description", "tools", "targets"],
+  "properties": {
+    "name": {
+      "description": "Type name, language/flavor/kind. Flavor is mandatory: 'std' when the language has a standard toolchain, otherwise an arbitrary string unique within the language namespace.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*){2}$"
+    },
+    "version": {
+      "description": "Type version. Integer >= 1; the file is the single source of truth for the version (there is no version directory in the registry path).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "capabilities": {
+      "description": "What this type of project can do, independent of how. Optional informational tags describing what a project can do; not used to gate execution.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "buildable",
+          "testable",
+          "lintable",
+          "formattable",
+          "runnable",
+          "packageable",
+          "validatable",
+          "planable",
+          "applicable",
+          "deployable"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "tools": {
+      "description": "Tools required on PATH to run this type's targets (BYOT). Version constraints may be added later. Each entry is either a bare name (smith doctor probes '<name> --version') or an object with an explicit version probe.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "description": "Bare form: just the tool name.",
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "description": "Explicit form: the tool name plus an optional version probe override.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "command": {
+                "description": "Version probe command (default '<name> --version'), whitespace-split and run without a shell.",
+                "type": "string",
+                "minLength": 1
+              },
+              "version_pattern": {
+                "description": "Regex applied to the probe output; the first capture group (or the whole match when there is none) is the reported version.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "working_dir": {
+      "description": "Where targets execute: the project directory (default) or the repository root (e.g. docker build contexts). Exactly these two values — no arbitrary paths.",
+      "type": "string",
+      "enum": ["project", "repo"],
+      "default": "project"
+    },
+    "targets": {
+      "description": "Named targets, each run as an ordered list of shell command steps (the first non-zero exit fails the target). Each target is either a bare steps array, or an object with the steps plus optional description, inputs, and generates. Target names may carry one dot segment (e.g. \"env.get\") for namespaced tooling-type targets; the dotted name is an opaque single token everywhere targets are named (runs, help, lists, workflows, depends_on).",
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$": {
+          "oneOf": [
+            {
+              "description": "Bare form: just the steps.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            {
+              "description": "Described form: steps plus optional extras: a short description for list views, inputs (glob patterns of what the target reads — the basis of dirty caching), and generates (glob patterns of output artifacts checked on a cache hit). A target with no inputs is never cached.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["steps"],
+              "properties": {
+                "description": { "type": "string", "maxLength": 80 },
+                "steps": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string", "minLength": 1 }
+                },
+                "inputs": {
+                  "description": "Glob patterns (relative to the project directory, ** supported) declaring the files this target reads. Content-hashed into the target's cache key; a target omitting inputs is always dirty (never cached).",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string", "minLength": 1 }
+                },
+                "generates": {
+                  "description": "Glob patterns (relative to the project directory, ** supported) declaring the artifacts this target produces. On a warm cache hit every pattern must match at least one file and the matched content hash must match the stored output hash, else the target re-runs. Must not overlap inputs.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "depends_on": {
+      "description": "Target dependency map: target -> targets that must complete first. Referenced target names, self-references, and cycles are validated by smith (not expressible here).",
+      "type": "object",
+      "patternProperties": {
+        "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "params": {
+      "description": "Params this type exposes to its steps and environment values via {{.name}} templates. Defaults are required; manifests may override.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default"],
+          "properties": {
+            "default": { "type": "string" },
+            "description": { "type": "string" }
+          }
+        }
+      }
+    },
+    "environment": {
+      "description": "Environment variables for this type's target steps. Values are Go templates over the merged params (type defaults <- manifest overrides).",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "required": {
+      "description": "What the outside world must provide for this type's targets to run — for variables the type's own steps always read, whatever the project. Project-specific needs stay in the manifest's required block. A base key so future requirement kinds (files, tools, ...) slot in without a schema break.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "description": "Environment variables the outside world must provide — the shell environment or dotenv files — checked before any of the project's targets run, exactly like the manifest's required.env (the two merge; a variable either declares is required). Bare form: just the variable name. Described form: the name plus documentation shown in help, doctor, and the missing-var error. Type and manifest environment entries do not satisfy a requirement; a set-but-empty variable counts as provided.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "description": "Bare form: just the variable name.",
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              {
+                "description": "Described form: the name plus documentation.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+                  "description": { "type": "string", "maxLength": 80 }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

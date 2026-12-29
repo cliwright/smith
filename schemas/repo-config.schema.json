@@ -147,7 +147,7 @@
         "git": {
           "type": "string",
           "minLength": 1,
-          "description": "Git URL to clone/pull (https or ssh)."
+          "description": "GitHub repository URL (https://github.com/<org>/<repo>, no .git suffix): smith fetches raw .ingot and .sha256 over HTTPS from the main branch — no clone."
         },
         "path": {
           "type": "string",
@@ -157,7 +157,7 @@
         "index": {
           "type": "string",
           "minLength": 1,
-          "description": "URL of a static registry index (registry.json) — the aqua/mise-style model: the index maps name@version to an artifact URL plus its sha256 (see docs/specs/features/new-registry.md)."
+          "description": "URL of a static registry index JSON (version 1): maps each type name to its versions with artifact URL and lowercase hex sha256."
         }
       }
     }

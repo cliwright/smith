@@ -147,4 +147,5 @@ without running.
 
 The dividing rule: **`depends_on` is for inputs that are always true;
 workflows are for sequences that are only true when releasing.** See
-[Running targets](running-targets.md#workflows-release-choreography).
+[Workflows](workflows.md) for the full file format, execution rules, and
+flags.

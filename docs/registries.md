@@ -30,9 +30,11 @@ hash. Sync fetches the artifact and verifies it against that catalog hash.
 There is no local index cache, so sync always fetches the catalog.
 
 **`git` — a GitHub repository.** Smith fetches over plain HTTPS from the
-repository's default branch. It does not clone the repository or pin a
+repository's `main` branch. It does not clone the repository or pin a
 commit. Each type fetch makes two requests: the packed ingot and its
-`.sha256` sidecar. Only `github.com` URLs are accepted.
+`.sha256` sidecar. URLs must start with `https://github.com/` in the form
+`https://github.com/<org>/<repo>` — no `.git` suffix, no trailing slash,
+no SSH URLs.
 
 **`path` — a local directory.** The directory uses registry layout, which
 `smith smelt` produces. Smith reads files in place. Relative paths resolve
@@ -156,6 +158,136 @@ smith sync --force          # wipe .smith/types and the lock, rebuild
 `.smith/lock.json` and `.smith/types/` are meant to be checked in: a fresh
 clone builds with zero setup. If you prefer a per-repo cache, gitignore
 `.smith/types/` instead; Smith reads either and `sync` rebuilds it.
+
+## Publishing and sharing your own registries
+
+You do not need a hosted SaaS registry to share types with a team or with
+the OSS community. Any GitHub repo (`git`) or any static HTTPS file host
+(`index`) can serve ingots. (A self-serve central `smith publish` command
+is deliberately not part of Smith today; publishing means putting smelted
+artifacts into one of these registry forms.)
+
+### Option A: a `git` registry (types committed to a GitHub repo)
+
+Commit each type's directory in registry layout **onto the `main` branch**
+of a public or accessible GitHub repository — including the smelted
+`.ingot` and its `.sha256` sidecar:
+
+```text
+python/acme/lib/
+├── project-type.json
+├── python-acme-lib@v1.ingot          # fetched by smith from main
+├── python-acme-lib@v1.ingot.sha256   # fetched by smith from main
+└── … older versioned .ingot files stay too
+```
+
+Keep `project-type.json` committed and current on `main` too: `smith new`
+reads it from `main` to find the current template version before fetching
+its `.ingot`, while `smith sync` fetches `<flat>@v<N>.ingot` and its
+`.sha256` directly.
+
+Consumers add it to `.smith/repo.yml` `registries:`:
+
+```yaml
+registries:
+  - name: team-types
+    types: { git: https://github.com/acme/smith-types }
+  - name: cliwright
+    types: { index: https://smith.registry.cliwright.dev/registry.json }
+```
+
+Rules and trade-offs for `git` registries:
+
+- Local `path` registries always resolve before remote ones, then `index`
+  and `git` registries resolve **in list order** above — put `team-types`
+  ahead of `cliwright` only when you want `team-types` to win a shared ref.
+- Keep published `name@version` artifacts **immutable**: commit new
+  versions under a bumped `version` in `project-type.json` and a new
+  `<flat>@v<N>.ingot` filename. Never overwrite an old `.ingot` on `main` —
+  consumers' lock pins expect the old hash.
+- `git` registries have no catalog, so `smith types --remote` cannot list
+  them. Publish a README table of available `name@version` refs (or also
+  publish an `index` catalog below if browsing matters to consumers).
+
+### Option B: an `index` registry (a static `registry.json` over HTTPS)
+
+An `index` registry is one static JSON document at an HTTPS URL. Artifacts
+can live anywhere downloadable over HTTPS — GitHub Release assets, S3/R2,
+an artifact host — not necessarily inside a git repo.
+
+Shape (Draft-less fixed JSON format, `"version": 1` required):
+
+```json
+{
+  "version": 1,
+  "types": {
+    "python/acme/lib": {
+      "description": "Acme Python library toolchain",
+      "versions": {
+        "1": {
+          "sha256": "9d74…(64 lowercase hex chars of the .ingot bytes)",
+          "url": "https://github.com/acme/smith-types/releases/download/python-acme-lib%40v1/python-acme-lib%40v1.ingot"
+        }
+      }
+    }
+  }
+}
+```
+
+Exact format rules:
+
+- `"version"` must be integer `1` and `"types"` must be an object map
+  (non-empty is expected; `version != 1` or malformed JSON fails sync).
+- Keys of `"types"` are type names (`language/flavor/kind`); `"description"`
+  is a human string; `"versions"` keys are decimal version strings
+  (`"1"`, `"2"`, matching the integer `version` in `project-type.json`).
+- Each version entry has `"sha256"` and `"url"`. `"sha256"` is the
+  **bare lowercase hex digest** of the `.ingot` file bytes — exactly 64
+  hex characters matching `^[0-9a-f]{64}$`, **without** a `sha256:` prefix
+  (`shasum -a 256 file.ingot` or `sha256sum file.ingot`, first column).
+- `"url"` is the artifact URL Smith downloads as-is (non-empty; use full
+  `https://…` URLs — relative URLs are not resolved against the index URL).
+  Every `.ingot` download is verified against that `sha256` before
+  install, and the hash is pinned in `.smith/lock.json`.
+- `smith sync` fetches `registry.json` over the network once per registry
+  per run (no local index cache), then downloads only the selected
+  artifacts. Because `index` is a catalog, `smith types --remote` **can**
+  list its types and versions.
+
+Consumer config adds `{ index: … }` alongside any other registries:
+
+```yaml
+registries:
+  - name: acme-index
+    types: { index: https://types.acme.dev/registry.json }
+  - name: cliwright
+    types: { index: https://smith.registry.cliwright.dev/registry.json }
+```
+
+To build `registry.json` by hand or in CI, run `smith smelt --type <name>`
+for each type you release, upload the resulting `.ingot` files to your
+artifact host (for example GitHub Releases), compute each `.ingot`'s
+sha256, and emit the map above. Treat `name@version` entries as immutable —
+to ship a fix, bump `version` and add a new `"N"` key, keeping older version
+entries intact so pinned consumers keep resolving.
+
+### Community registries and the default catalog
+
+The default registry seeded by `smith init` —
+`https://smith.registry.cliwright.dev/registry.json` — is cliwright's
+curated public catalog (artifacts hosted on
+[`cliwright/smith-registry`](https://github.com/cliwright/smith-registry)
+releases and indexed as a static `registry.json`). It is **not** an open
+push registry: external authors distribute types through their own `git`
+or `index` registries above, and `smith fork` lets users copy and adapt a
+published type into their own local registry.
+
+If you publish a registry for the community, open an issue on
+[`cliwright/smith`](https://github.com/cliwright/smith/issues) with its
+`repo.yml` entry so it can be listed for discovery. Consumers can list
+several community registries in `registries:` together — list order
+between remote entries controls who wins when two registries offer the
+same `name@version`.
 
 ## Private and local registries
 

@@ -125,9 +125,9 @@ installed.
 ```text
 libs/oranges
 ├── libs/apples
-│   └── services/bananas
+│   └── apps/bananas
 └── libs/grapes
-    └── services/bananas (seen above)
+    └── apps/bananas (seen above)
 ```
 
 The run builds ONE ordinary plan whose roots are the closure members whose
@@ -154,10 +154,65 @@ This is verification, not release: the human decides what "safe" means —
 usually the dependent's `test`, sometimes `plan` — and a release flow
 composes as a [workflow](concepts.md#workflows) with no new machinery.
 
+### CI recipe: verify only what changed with `--downstream`
+
+Smith never reads git state itself — change detection lives in CI. Map
+changed file paths to project refs in your CI config, then run
+`smith run <ns> <name> <target> --downstream` per changed project (or
+`smith run <ns> <target> --downstream` for a whole namespace). GitHub
+Actions example using `dorny/paths-filter`:
+
+```yaml
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # paths-filter needs base history on push events
+      - name: Install smith
+        run: go install github.com/cliwright/smith/cmd/smith@latest
+      - name: Sync and trust types
+        run: |
+          smith sync          # omit if .smith/types and .smith/lock.json are committed
+          smith trust --all   # trust the lock-pinned types for this runner
+      - uses: dorny/paths-filter@v3
+        id: changes
+        with:
+          filters: |
+            payments:
+              - 'libs/payments/**'
+            auth:
+              - 'libs/auth/**'
+      - name: Map changed paths to project refs
+        id: refs
+        env:
+          PAYMENTS: ${{ steps.changes.outputs.payments }}
+          AUTH: ${{ steps.changes.outputs.auth }}
+        run: |
+          refs=""
+          [ "$PAYMENTS" = "true" ] && refs="$refs libs/payments"
+          [ "$AUTH" = "true" ] && refs="$refs libs/auth"
+          echo "refs=$refs" >> "$GITHUB_OUTPUT"
+      - name: Run tests over changed projects and their dependents
+        run: |
+          for ref in ${{ steps.refs.outputs.refs }}; do
+            smith run "${ref%/*}" "${ref#*/}" test --downstream
+          done
+```
+
+Each `--downstream` run includes the seed project itself plus its
+transitive dependents that declare `test`, in one ordinary plan per
+invocation. If several projects change, you can also run a namespace-wide
+`smith run <ns> <target> --downstream` once instead of looping. Remember
+to combine path mappings with fallbacks for shared files (a root
+`Dockerfile` or shared schema change may need explicit filter entries for
+every affected project).
+
 ## Workflows: release choreography
 
-Workflows are the release layer — named, ordered sequences of
-cross-component target runs, living as `workflows/*.yml`:
+Workflows are named, ordered sequences of cross-project target runs,
+defined in `workflows/*.yml` at the repo root:
 
 ```yaml
 # workflows/release.yml
@@ -171,23 +226,19 @@ targets:
 ```
 
 ```sh
+smith run workflow release graph ship   # preview exact execution order, run nothing
 smith run workflow release ship --env prod
 ```
 
-Each step is one project mapped to its targets, applied top to bottom;
-every addressed (project, target) gets its ordinary closure — deduped,
-graph-ordered, env-resolved, trust-gated. A step naming a target the
-project does not declare is a hard error: workflow entries are explicit,
-so nothing is silently skipped.
+Steps run top to bottom; within each step the ordinary target closure
+applies (topological order, deduped within the step, trust-gated, cached).
+A step naming a target the project does not declare is a hard error before
+anything runs, and the first failing step aborts later steps.
 
-The dividing rule: **`depends_on` is for inputs that are always true;
-workflows are for sequences that are only true when releasing.** A publish
-step in `depends_on` would publish on every local build — it belongs in a
-workflow.
-
-This is what CI calls: the pipeline is one line
-(`smith run workflow release ship --env prod`), versioned with the repo,
-and runnable from your laptop.
+The dividing rule: **`depends_on` is for ordering that is always true;
+workflows are for sequences that only apply to a specific action** such as
+a release. See [Workflows](workflows.md) for the full schema rules, the
+exact cross-step execution semantics, and the CI example.
 
 ## Trust: vetting what runs
 

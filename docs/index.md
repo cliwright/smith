@@ -56,9 +56,49 @@ project-type.json says: build = these steps, test = these steps
   independent branches of the graph concurrently.
 - **Environments.** An `--env` selector picks dotenv overlays and sets
   `$SMITH_ENV` for steps. One target can then serve different environments.
+- **Workflows and downstream verification.** `workflows/*.yml` declare
+  ordered cross-project sequences (like releases) that stay separate
+  from always-true `depends_on` ordering. `smith run … --downstream` runs
+  over what depends on a changed project.
 - **Verified types.** Every type carries a hash from the registry to your
   lock file to the installed copy. A changed or corrupted type is a hard
   error.
+
+## How Smith compares — and when not to use it
+
+Smith occupies a specific point in the build-tool landscape. Choosing it
+works best when you know what it deliberately does not do:
+
+| | Smith | Bazel / Buck | Nx / Turborepo | Make / Taskfile |
+|---|---|---|---|---|
+| What defines build behavior | Versioned project types with shell steps, synced from registries | Starlark rules & BUILD files | JS/TS config, plugins, `package.json` scripts | Repo-local Makefile / Taskfile |
+| How steps run | `sh -c` on tools already on `PATH` (BYOT); no sandbox | Sandboxed / hermetic actions | Node processes on `PATH` (sandbox varies) | Shell commands on `PATH` |
+| Caching | Local content-hash dirty cache; checks local `generates` outputs | Content-addressed local + remote action cache | Local + optional hosted remote cache (Nx Cloud / Vercel) | Usually none (or mtime timestamps in Make) |
+| Cross-project sequences | `depends_on` DAG plus explicit `workflows/*.yml` | Target graph | Task graph ("dependsOn" in config) | Task prerequisites |
+| Sharing build logic | Packed, hash-pinned types with a lock + explicit trust gate | Versioned rule sets / vendored rules | npm plugins / shared config packages | Copy-paste or vendored includes |
+
+**Choose Smith when:**
+
+- You have a **polyglot monorepo** (Python, Go, Docker, OpenTofu, …) and want
+  one command grammar and graph without learning Starlark or migrating to
+  a Node-based task runner.
+- You want **build behavior versioned, tested, and shared as a package**
+  across repositories (project types), with a pinned lock file and an
+  explicit human trust decision before remote code executes.
+- Your steps should drive **the same tools developers already run** (`uv`,
+  `pytest`, `go`, `docker`, `tofu`) with their native caches, and your CI
+  workflow wants a readable release sequence (`smith run workflow …`).
+
+**Look elsewhere when:**
+
+- You require **hermeticity, remote build execution, or a shared remote
+  artifact cache** — Smith skips unchanged local targets only while their
+  local outputs are still intact; it never downloads or restores build
+  artifacts. Bazel or Nx/Turborepo with remote caching is a better fit.
+- You need **Windows-native builds** — Smith targets macOS and Linux and
+  runs steps through `sh -c`.
+- Your repo is a single language whose native workspace tool (`cargo`,
+  `go`, `uv` workspaces) already handles dependencies and caching well.
 
 ## Who Smith is for
 

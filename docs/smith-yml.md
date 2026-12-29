@@ -22,6 +22,10 @@ environment:
 
 ## Fields
 
+> Exact types, patterns, length limits, and validation rules — plus raw
+> JSON Schema URLs for editor autocomplete — are in the
+> [smith.yml schema reference](smith-yml-schema.md).
+
 | Field | Required | What it does |
 |---|---|---|
 | `version` | yes | Must be `1`. |

@@ -13,6 +13,7 @@ nav = [
   { "BYOT" = "bring-your-own-tools.md" },
   { "Using smith" = [
     { "Running targets" = "running-targets.md" },
+    { "Workflows" = "workflows.md" },
     { "Environments" = "environments.md" },
     { "Project discovery" = "discovery.md" }
   ] },
@@ -21,6 +22,10 @@ nav = [
     { "Project types" = "project-types.md" },
     { "Project templates" = "templates.md" },
     { "Registries & ingots" = "registries.md" }
+  ] },
+  { "Schema reference" = [
+    { "smith.yml" = "smith-yml-schema.md" },
+    { "project-type.json" = "project-type-schema.md" }
   ] },
   { "Authoring" = [
     { "Project types" = "authoring-types.md" },

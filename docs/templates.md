@@ -12,18 +12,23 @@ project starts with. Types define how a project builds and runs.
 Interactive (in a terminal):
 
 ```sh
-smith new python/std/lib
+smith new python/astral/lib
 ```
+
+`python/astral/lib` ships in the default public registry seeded by
+`smith init`. Run `smith types --remote` to see the templates your
+configured registries currently offer.
 
 Non-interactive (scripts and agents):
 
 ```sh
-# values.json: a JSON object of string values
-smith new python/std/lib --vars-file values.json
+# values.json: a JSON object of string values, e.g.
+# {"PROJECT_NAME": "payments", "PYTHON_PACKAGE": "payments"}
+smith new python/astral/lib --vars-file values.json
 
 # Or override single variables on top of a vars file (or defaults).
 # Note: --var alone still prompts for other variables.
-smith new python/std/lib --vars-file values.json --var PROJECT_NAME=payments
+smith new python/astral/lib --vars-file values.json --var AUTHOR="Jane Doe"
 ```
 
 Rules to know:
@@ -55,11 +60,23 @@ defaults. Edit it after scaffolding if needed.
 
 ## Scaffolding a project type
 
-Use the `type` kind to scaffold a project type itself:
+Use the `type` kind to scaffold a project type itself from the
+`smith/std/type` template:
 
 ```sh
 smith new smith/std/type
+
+# Non-interactive: the template's project name is the type ref itself
+# values.json: {"PROJECT_NAME": "python/acme/lib"}
+smith new smith/std/type --vars-file values.json
 ```
+
+`smith new` resolves `smith/std/type` from your configured registries like
+any other template; your registry (or a local `templates.path`) must
+provide that template. Until it ships in the default public registry, a
+repo with only `smith init`'s default registry should hand-write
+`types/<language>/<flavor>/<kind>/project-type.json` instead — it has no
+boilerplate requirements beyond the schema.
 
 This renders into the `types/` root, not into a project root. For a single
 new `project-type.json`, Smith validates it against the schema and the
@@ -128,7 +145,7 @@ For `templates.path` (a standalone jig templates directory), there is a
 `v<N>` version directory:
 
 ```text
-<templates.path>/python/std/lib/v1/{{.PROJECT_NAME}}/
+<templates.path>/python/acme/lib/v1/{{.PROJECT_NAME}}/
 ├── jig.json
 ├── smith.yml
 └── src/ …

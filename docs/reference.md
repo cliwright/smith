@@ -58,7 +58,8 @@ statuses, `smith types` annotates them, `smith doctor` reports them, and
 
 All runs go through the `run` verb; word count selects the scope. Project
 references are always namespaced (`<namespace>/<name>`). Runs accept
-`--env <name>`.
+`--env <name>`. See [Workflows](workflows.md) for workflow file rules and
+execution semantics.
 
 | Command | What it does |
 |---|---|
@@ -105,6 +106,16 @@ nodes (prerequisites included). Parallel runs (`--parallel N`, `N > 1`)
 print `(cached)` headers immediately and one captured block per node when
 it finishes, and drain in-flight nodes on failure. Colors are ANSI when
 stdout is a terminal and `NO_COLOR` is unset; piped output is plain.
+
+## Schemas
+
+`smith.yml` and `project-type.json` are validated against embedded JSON
+Schemas at load. Field-by-field constraints and editor setup:
+[smith.yml schema reference](smith-yml-schema.md) and
+[project-type.json schema reference](project-type-schema.md). Raw
+schemas (Draft 2020-12) are published under `https://smith.cliwright.dev/schemas/`:
+`project-manifest.v1.json`, `project-type.v1.json`, `repo-config.v1.json`,
+`workflow.v1.json`, and `lock.v1.json`.
 
 ## Rules the CLI follows
 

@@ -21,13 +21,13 @@ directory. Templates inside it sit at `<language>/<flavor>/<kind>/v<N>`:
 
 ```text
 templates/
-├── python/std/lib/v1/
+├── python/acme/lib/v1/
 │   └── {{.PROJECT_NAME}}/
 │       ├── jig.json
 │       ├── smith.yml
 │       ├── src/ …
 │       └── tests/ …
-└── python/std/lib/v2/
+└── python/acme/lib/v2/
     └── {{.PROJECT_NAME}}/
         └── …
 ```
@@ -120,9 +120,9 @@ Render straight from a standalone template directory with jig (note jig
 looks for `{{.PROJECT_NAME}}/jig.json`):
 
 ```sh
-jig check --template python/std/lib --templates-dir /path/to/templates
+jig check --template python/acme/lib --templates-dir /path/to/templates
 
-jig render --template python/std/lib \
+jig render --template python/acme/lib \
   --templates-dir /path/to/templates \
   --output /tmp/out \
   --vars-file values.json
@@ -141,7 +141,7 @@ registries:
 Then render non-interactively:
 
 ```sh
-smith new python/std/lib --vars-file values.json
+smith new python/acme/lib --vars-file values.json
 ```
 
 `smith new` resolves local path registries before remote ones. It also

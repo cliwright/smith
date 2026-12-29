@@ -26,6 +26,10 @@ picks one and every project still means the same thing by `image`.
 
 ## project-type.json
 
+> Exact types, patterns, length limits, and validation rules — plus raw
+> JSON Schema URLs for editor autocomplete — are in the
+> [project-type.json schema reference](project-type-schema.md).
+
 ```json
 {
   "name": "python/astral/lib",
@@ -76,12 +80,10 @@ Field by field:
 | `working_dir` | no | `project` (default) or `repo` — where steps run. A manifest may override it. |
 | `targets` | yes | At least one. Each target is a steps array, or an object with `description` (up to 80 chars), `steps`, `inputs`, and `generates`. |
 | `depends_on` | no | Target wiring inside this type: `"test": ["build"]` runs `build` before `test`. Target names must exist in this type. |
-| `params` | yes* | Parameters a project may set. Each has a required `default` and an optional `description`. |
+| `params` | no | Parameters a project may set. Each has a required `default` and an optional `description`. |
 | `environment` | no | Variables exported to steps. Values are templates. |
 | `required` | no | What the outside world must provide for this type's targets to run — today `env`: variables the type's own steps always read, whatever the project. Same shape and semantics as the manifest's [`required`](smith-yml.md#required) (the two merge; a variable either declares is required). Keep project-specific needs in the manifest. |
 
-\* `params` is optional as a field, but every declared parameter must carry
-a `default`.
 
 A target's `description` shows up in `smith list <ns> <name>` as
 `test -- Run the unit tests`, so keep it short and useful.
@@ -115,8 +117,9 @@ Step strings, `environment` values, and parameter defaults are Go
 templates with the `{{.name}}` syntax:
 
 - `{{.python_version}}` — a parameter.
-- `{{.SMITH_REPO_ROOT}}`, `{{.SMITH_PROJECT}}`, `{{.SMITH_PROJECT_DIR}}`,
-  `{{.SMITH_TYPE_DIR}}`, `{{.SMITH_CLI_ARGS}}` — computed variables. See
+- `{{.SMITH_REPO_ROOT}}`, `{{.SMITH_PROJECT}}`, `{{.SMITH_NAMESPACE}}`,
+  `{{.SMITH_PROJECT_DIR}}`, `{{.SMITH_TYPE_DIR}}`, `{{.SMITH_CLI_ARGS}}` —
+  computed variables. See
   [Environments](environments.md).
 
 Rules that keep templates predictable:

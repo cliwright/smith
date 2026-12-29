@@ -29,20 +29,33 @@ smith init
 ```
 
 `smith init` writes `.smith/repo.yml`. It seeds four project roots:
-`libs`, `tools`, `services`, and `images`. It also adds one registry for
-the public type repository. Edit `workspace.project_roots` to match your
-layout. Smith only looks in the roots you declare.
+`libs`, `tools`, `services`, and `images`. It also adds the default public
+registry (`https://smith.registry.cliwright.dev/registry.json`). Edit
+`workspace.project_roots` to match your layout. Smith only looks in the
+roots you declare.
 
 ```sh
-smith new python/std/lib
+smith new python/astral/lib
 ```
 
-`smith new` prompts for template variables and scaffolds into `libs/`. To
-run without prompts (in scripts or from an agent), write a JSON file such
-as `values.json` with string values and pass `--vars-file values.json`.
-Use `--vars-file` even if you also pass `--var` overrides — `--var` alone
-still prompts. Add `--version N` to pin a version; the default is latest.
+`smith new` prompts for template variables and scaffolds into `libs/`
+into the directory named by `PROJECT_NAME`. To run without prompts (in
+scripts or from an agent), write a JSON file of string values and pass
+`--vars-file`. Only `--vars-file` disables prompting — `--var key=value`
+alone still prompts for other variables. Add `--version N` to pin a
+version; the default is latest.
 
+```sh
+# values.json: python/astral/lib also defaults PYTHON_PACKAGE, DESCRIPTION,
+# AUTHOR, and EMAIL if you omit them
+{
+  "PROJECT_NAME": "payments",
+  "PYTHON_PACKAGE": "payments"
+}
+```
+
+`smith new python/astral/lib --vars-file values.json` scaffolds
+`libs/payments/`. A file containing `{}` accepts all template defaults.
 The template writes the project's `smith.yml`, which references a project
 type such as `python/astral/lib@1`.
 
@@ -134,7 +147,8 @@ installs tools; it expects them on your `PATH`. See
 
 ## Where to next
 
-- [Core concepts](concepts.md) for the full model: namespaces, workflows,
-  repo targets, multi-type projects
+- [Core concepts](concepts.md) for the full model: namespaces, types,
+  dependencies, repo targets
+- [Workflows](workflows.md) for ordered cross-project sequences like releases
 - [Running targets](running-targets.md) for the command grammar
 - [Environments](environments.md) for `--env`, dotenv files, and `context`

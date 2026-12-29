@@ -55,12 +55,13 @@ Assume you are not on a TTY. Avoid commands that prompt or page.
   interactive answers override `--var` values.
   Use a JSON file of string values:
 
-      # values.json: {"PROJECT_NAME": "payments"}
-      smith new python/std/lib --vars-file values.json
+      # values.json: {"PROJECT_NAME": "payments", "PYTHON_PACKAGE": "payments"}
+      smith new python/astral/lib --vars-file values.json
 
-  To accept template defaults without prompts, pass a file containing `{}`
-  with `--vars-file`. `jig` requires a `PROJECT_NAME` variable to exist in
-  the template manifest. `--version N` pins a version.
+  `python/astral/lib` is published in the default public registry seeded by
+  `smith init`; run `smith types --remote` to list what configured
+  registries offer. To accept template defaults without prompts, pass a
+  file containing `{}` with `--vars-file`. `--version N` pins a version.
 - Scaffolding is not setup. After `smith new`, run `smith sync` to fetch
   the type and pin it in the lock. Remote types also need `smith trust`
   before they can run. `smith new` never adds `types/` to

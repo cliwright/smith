@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://smith.cliwright.dev/schemas/project-type.v1.json",
   "title": "Smith Project Type",
-  "description": "A versioned project-type definition from the registry (project-type.json). Name and version must match the registry layout: <language>/<flavor>/<kind>/v<version>/project-type.json.",
+  "description": "A versioned project-type definition from the registry (project-type.json). The type's directory must be <language>/<flavor>/<kind>/project-type.json matching name; the version comes from the file, not a directory.",
   "type": "object",
   "additionalProperties": false,
   "required": ["name", "version", "description", "tools", "targets"],
@@ -13,7 +13,7 @@
       "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*){2}$"
     },
     "version": {
-      "description": "Type version. Must equal the version directory in the registry path (app-level check).",
+      "description": "Type version. Integer >= 1; the file is the single source of truth for the version (there is no version directory in the registry path).",
       "type": "integer",
       "minimum": 1
     },
@@ -22,7 +22,7 @@
       "minLength": 1
     },
     "capabilities": {
-      "description": "What this type of project can do, independent of how. Optional and non-load-bearing in the MVP.",
+      "description": "What this type of project can do, independent of how. Optional informational tags describing what a project can do; not used to gate execution.",
       "type": "array",
       "items": {
         "type": "string",
@@ -82,7 +82,7 @@
       "default": "project"
     },
     "targets": {
-      "description": "Named targets, each run as an ordered list of shell command steps (the first non-zero exit fails the target). Each target is either a bare steps array, or an object with the steps plus optional description, inputs, and generates. Target names may carry one dot segment (e.g. \"env.get\") for namespaced tooling-type targets; the dotted name is an opaque single token everywhere targets are named (runs, help, lists, --context, depends_on).",
+      "description": "Named targets, each run as an ordered list of shell command steps (the first non-zero exit fails the target). Each target is either a bare steps array, or an object with the steps plus optional description, inputs, and generates. Target names may carry one dot segment (e.g. \"env.get\") for namespaced tooling-type targets; the dotted name is an opaque single token everywhere targets are named (runs, help, lists, workflows, depends_on).",
       "type": "object",
       "minProperties": 1,
       "patternProperties": {
@@ -160,7 +160,7 @@
       "additionalProperties": { "type": "string" }
     },
     "required": {
-      "description": "What the outside world must provide for this type's targets to run — for variables the type's own steps always read, whatever the project. Project-specific needs stay in the manifest's required block. A base key so future requirement kinds (services, files, ...) slot in without a schema break.",
+      "description": "What the outside world must provide for this type's targets to run — for variables the type's own steps always read, whatever the project. Project-specific needs stay in the manifest's required block. A base key so future requirement kinds (files, tools, ...) slot in without a schema break.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smith.cliwright.dev/schemas/project-manifest.v1.json",
+  "title": "Smith Project Manifest",
+  "description": "Per-project manifest (smith.yml). Declares what a project is, never how it is built. Project names must be unique within their namespace — the canonical reference is <namespace>/<name> (enforced by smith during discovery, not expressible here).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "type"],
+  "properties": {
+    "version": {
+      "description": "File-format version. Always 1 for this schema.",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "Project name. Combined with the namespace (the first segment of its directory path) it forms the canonical dependency identifier <namespace>/<name>; must be unique within the namespace.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "minLength": 1
+    },
+    "description": {
+      "description": "One-line purpose statement for the project — what it is, so list views and agents can say why it exists without reading the type. Shown by smith list <ns> and the smith help <ns> <name> banner.",
+      "type": "string",
+      "minLength": 1
+    },
+    "help": {
+      "description": "The project's own help text (markdown), shown by smith help <ns> <name> before the generated summary and the type's help/project.md.",
+      "type": "string",
+      "minLength": 1
+    },
+    "type": {
+      "description": "Project type ref(s) from the registry: language/flavor/kind@version. A single ref may be written as a bare string (sugar); several refs compose the project from multiple types, which then must declare disjoint targets, params, and environment keys (enforced by smith at load). DEPRECATED array form: prefer one main type plus 'include' for attached capability types.",
+      "oneOf": [
+        {
+          "description": "Single type ref (sugar form).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*){2}@[1-9][0-9]*$"
+        },
+        {
+          "description": "Multiple type refs, composed in declaration order.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*){2}@[1-9][0-9]*$"
+          }
+        }
+      ]
+    },
+    "depends_on": {
+      "description": "Dependencies on other projects by namespaced reference (<namespace>/<name>), or on repo attachments by alias. Sugar form: a bare string means dep's 'build' before this project's 'build'. Explicit form: run 'targets' on the dependency before 'before' targets on this project, naming either a project or a repo attachment (repo key, a repo_targets alias). Both default to [build]. Referenced names and aliases are validated by smith; duplicate project refs collapse to one graph edge.",
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "description": "Sugar form. Bare names are schema-legal but rejected by smith with a migration hint — dependencies must be namespaced.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)?$"
+          },
+          {
+            "description": "Explicit form, project dependency.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["project"],
+            "properties": {
+              "project": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)?$"
+              },
+              "targets": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+                "uniqueItems": true
+              },
+              "before": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+                "uniqueItems": true
+              }
+            }
+          },
+          {
+            "description": "Explicit form, repo attachment dependency (alias from repo.yml repo_targets).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo"],
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "targets": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+                "uniqueItems": true
+              },
+              "before": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+                "uniqueItems": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    "include": {
+      "description": "Attached capability types, namespaced per entry. Each key is a namespace (one segment, project-name pattern); every target of the included type is reachable as <namespace>.<target>. Sugar form: a bare type ref. Explicit form: the ref plus scoped params/environment overrides for the included type only. Includes are manifest-only (an included type cannot include), and a namespace colliding with a main type's dotted target prefix is a hard error.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "description": "Sugar form: the included type ref.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*){2}@[1-9][0-9]*$"
+          },
+          {
+            "description": "Explicit form: the ref plus overrides scoped to this include.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*){2}@[1-9][0-9]*$"
+              },
+              "params": {
+                "description": "Values for params the included type declares. Keys it does not declare are a hard error.",
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              },
+              "environment": {
+                "description": "Extra environment variables for this include's target steps, above the included type's environment and below the manifest's.",
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "exclude": {
+      "description": "Targets the composed type(s) declare that this project does not get. Excluded targets do not exist anywhere targets are named (runs, lists, help, workflows). Entries are full target refs: plain names for main-type targets, <namespace>.<target> for include targets. Excluding an undeclared target, or one a kept target requires via the type's target wiring, is a hard error.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" }
+    },
+    "cache": {
+      "description": "Per-target dirty-cache opt-out (or explicit opt-in affirmation) for this project. Keys are full target refs (plain names for main-type targets, <namespace>.<target> for include targets); setting a target to false disables skipping and cache recording for it (it still participates in dependents' closure hashes). Naming an undeclared or excluded target is a hard error. A target with no inputs is never cached regardless.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$" },
+      "additionalProperties": { "type": "boolean" }
+    },
+    "params": {
+      "description": "Values for params the project type declares. Keys not declared by the type are a hard error at execution time.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "environment": {
+      "description": "Extra environment variables for this project's target steps. Values are Go templates over the merged params; overrides the type's environment.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "dotenv": {
+      "description": "Load environment files from this project's dotenv/ directory into its target steps: dotenv/.env always (when enabled), then dotenv/.<env>.env when an environment is selected (--env, $SMITH_ENV, or repo.yml smith_env.default). Loaded values override repo-level dotenv files but sit below type and manifest environment entries.",
+      "type": "boolean"
+    },
+    "working_dir": {
+      "description": "Where this project's target steps execute: its project directory or the repository root. Overrides the type's working_dir — exactly these two values, no arbitrary paths. Omit to inherit the type's setting (project when the type omits it).",
+      "type": "string",
+      "enum": ["project", "repo"]
+    },
+    "required": {
+      "description": "What the outside world must provide for this project's targets to run. A base key so future requirement kinds (files, tools, ...) slot in without a schema break.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "description": "Environment variables the outside world must provide — the shell environment or dotenv files — checked before any of the project's targets run (missing vars are a hard error aggregating all misses). Bare form: just the variable name. Described form: the name plus documentation shown in help, doctor, and the missing-var error. Type and manifest environment entries do not satisfy a requirement; a set-but-empty variable counts as provided.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "description": "Bare form: just the variable name.",
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              {
+                "description": "Described form: the name plus documentation.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+                  "description": { "type": "string", "maxLength": 80 }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

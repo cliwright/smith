@@ -24,7 +24,7 @@
       "minLength": 1
     },
     "help": {
-      "description": "The project's own help text (markdown), shown by smith help <ns> <name> between the generated summary and the type's help/project.md.",
+      "description": "The project's own help text (markdown), shown by smith help <ns> <name> before the generated summary and the type's help/project.md.",
       "type": "string",
       "minLength": 1
     },
@@ -49,7 +49,7 @@
       ]
     },
     "depends_on": {
-      "description": "Dependencies on other projects by namespaced reference (<namespace>/<name>), or on repo attachments by alias. Sugar form: a bare string means dep's 'build' before this project's 'build'. Explicit form: run 'targets' on the dependency before 'before' targets on this project, naming either a project or a repo attachment (repo key, a repo_targets alias). Both default to [build]. Referenced names, aliases, and duplicate deps are validated by smith.",
+      "description": "Dependencies on other projects by namespaced reference (<namespace>/<name>), or on repo attachments by alias. Sugar form: a bare string means dep's 'build' before this project's 'build'. Explicit form: run 'targets' on the dependency before 'before' targets on this project, naming either a project or a repo attachment (repo key, a repo_targets alias). Both default to [build]. Referenced names and aliases are validated by smith; duplicate project refs collapse to one graph edge.",
       "type": "array",
       "items": {
         "oneOf": [
@@ -178,7 +178,7 @@
       "enum": ["project", "repo"]
     },
     "required": {
-      "description": "What the outside world must provide for this project's targets to run. A base key so future requirement kinds (services, files, ...) slot in without a schema break.",
+      "description": "What the outside world must provide for this project's targets to run. A base key so future requirement kinds (files, tools, ...) slot in without a schema break.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
